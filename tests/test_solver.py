@@ -103,3 +103,51 @@ def test_cad_heatsink_model_coarse(solver_tools, tmp_path):
     assert all(c["passed"] for c in checks.values()), checks
     assert summary["results"]["Q_convective_W"]["value"] == pytest.approx(30.0, rel=1e-6)
     assert summary["results"]["T_case_Q1_mean_K"]["value"] > 313.15
+
+
+def test_transformer_leakage_analytic_limit(solver_tools, tmp_path):
+    """Analytic limit: winding blocks over the full window height and a highly permeable core.
+
+    The window walls are then flux-normal boundaries, the leakage field is exactly one-dimensional
+    (H_y(x) = F(x)/h_w) and the 1-D MMF-diagram formula is the exact solution of the 2-D problem, so the FEM
+    leakage inductance must converge to it (both use the same depth scaling, which this test does not check).
+    """
+    from aipe_fieldsim.models import TransformerWindowModel
+
+    model = TransformerWindowModel(tmp_path, params={"winding_margin_m": 0.0, "mu_r_core": 1.0e6}, tools=solver_tools, plots=False)
+    summary = model.run(harmonic=False, levels=(0, 1))
+    assert summary["all_checks_passed"], summary["checks"]
+    fem = summary["results"]["L_leakage_primary_H"]["value"]
+    exact = summary["results"]["L_leakage_primary_1d_estimate_H"]["value"]
+    levels = summary["leakage_convergence"]
+    errors = [abs(row["value"] - exact) / exact for row in levels]
+    assert errors[-1] < 5e-3, (fem, exact, errors)
+    assert errors[-1] < errors[0]  # refinement moves the FEM value towards the closed form
+    assert summary["results"]["leakage_energy_window_fraction"]["value"] > 0.9999
+    assert set(summary["results"]) <= set(TransformerWindowModel.RESULT_UNITS)
+
+
+def test_heatsink_isothermal_analytic_limit(solver_tools, tmp_path):
+    """Analytic limit: with a very high conductivity the sink is isothermal and T - T_amb = Q/(h A) exactly."""
+    from aipe_fieldsim.geometry import finned_heatsink_areas
+    from aipe_fieldsim.models import HeatSinkModel
+
+    params = {"k_W_per_m_K": 2.0e4, "h_levels_m": [4.0e-3], "h_W_per_m2_K": 25.0, "device_power_W": 12.5}
+    model = HeatSinkModel(tmp_path, params=params, tools=solver_tools, plots=False)
+    summary = model.run(levels=(0,))
+    assert summary["all_checks_passed"], summary["checks"]
+    area = finned_heatsink_areas(model.params)["convective_m2"]
+    exact_rise = 2 * 12.5 / (25.0 * area)
+    assert summary["results"]["T_rise_hotspot_K"]["value"] == pytest.approx(exact_rise, rel=2e-3)
+    assert summary["results"]["R_th_hotspot_K_per_W"]["value"] >= summary["results"]["R_th_isothermal_limit_K_per_W"]["value"]
+    assert set(summary["results"]) == set(HeatSinkModel.RESULT_UNITS)
+
+
+def test_heatsink_default_brackets_analytic_references(solver_tools, tmp_path):
+    """At aluminium conductivity the FEM footprint resistance lies above 1-D fin theory by the spreading resistance."""
+    from aipe_fieldsim.models import HeatSinkModel
+
+    summary = HeatSinkModel(tmp_path, params={"h_levels_m": [3.0e-3]}, tools=solver_tools, plots=False).run(levels=(0,))
+    r = {k: v["value"] for k, v in summary["results"].items()}
+    assert r["R_th_isothermal_limit_K_per_W"] < r["R_th_fin_theory_K_per_W"] < r["R_th_footprint_mean_K_per_W"] <= r["R_th_hotspot_K_per_W"]
+    assert 1.0 < r["R_th_footprint_vs_fin_theory_ratio"] < 1.15

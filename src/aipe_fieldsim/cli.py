@@ -23,6 +23,79 @@ def _parse_params(items):
     return params
 
 
+def _load_params(args) -> dict:
+    """Parameters from ``--params-file`` (a JSON object), then ``--param key=value`` overrides."""
+    params = {}
+    if getattr(args, "params_file", None):
+        loaded = json.loads(Path(args.params_file).read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise ValueError(f"{args.params_file} must contain a JSON object of parameter names and values")
+        params.update(loaded)
+    params.update(_parse_params(args.param))
+    return params
+
+
+_UNIT_SUFFIXES = [("_W_per_m2_K", "W/m^2/K"), ("_W_per_m_K", "W/m/K"), ("_J_per_kg_K", "J/kg/K"), ("_kg_per_m3", "kg/m^3"),
+                  ("_S_per_m", "S/m"), ("_Hz", "Hz"), ("_K", "K"), ("_A", "A"), ("_W", "W"), ("_m", "m")]
+
+
+def _unit_of(name: str) -> str:
+    for suffix, unit in _UNIT_SUFFIXES:
+        if name.endswith(suffix):
+            return unit
+    return "1"
+
+
+def describe() -> dict:
+    """Machine-readable description of the models: parameters with defaults and units, result keys, files written."""
+    from .models.base import MODEL_SUMMARY_SCHEMA
+    from .models.heatsink import HEATSINK_DEFAULTS, HeatSinkModel
+    from .models.transformer_window import TransformerWindowModel
+
+    def params_of(defaults):
+        return {k: {"default": v, "unit": _unit_of(k)} for k, v in defaults.items()}
+
+    tw_defaults = TransformerWindowModel.default_params(TransformerWindowModel.__new__(TransformerWindowModel))
+    common = {
+        "input": "JSON object of parameter overrides via --params-file FILE and/or repeated --param key=value (JSON values, SI units)",
+        "stdout": "one JSON object: model, status, parameters, results {key: {value, unit, note}}, checks [{name, value, tolerance, "
+                  "passed, description}], all_checks_passed, timing, summary_path; nothing else is printed on stdout",
+        "exit_codes": {"0": "executed and every check passed", "1": "executed but a check failed, or the model did not execute",
+                       "2": "invalid parameters or input file", "3": "Gmsh, ElmerGrid or ElmerSolver missing or failed"},
+        "summary_schema": MODEL_SUMMARY_SCHEMA,
+        "files": "OUT/summary.json (complete record), OUT/<case>/case.json, case.sif, elmersolver.log, results.json, *.vtu, *.png",
+    }
+    return {
+        "package": "aipe-fieldsim", "version": __version__,
+        "models": {
+            "transformer": {"command": "aipe-fieldsim transformer --out OUT [--interleave] [--no-harmonic] [--levels N]",
+                            "python": "aipe_fieldsim.models.TransformerWindowModel(out, params).run(harmonic=True, levels=(0, 1, 2))",
+                            "title": TransformerWindowModel.title, "parameters": params_of(tw_defaults),
+                            "results": TransformerWindowModel.RESULT_UNITS, **common},
+            "heatsink": {"command": "aipe-fieldsim heatsink --out OUT [--h H] [--levels N]",
+                         "python": "aipe_fieldsim.models.HeatSinkModel(out, params).run(levels=(0, 1, 2))",
+                         "title": HeatSinkModel.title, "parameters": params_of(HEATSINK_DEFAULTS),
+                         "results": HeatSinkModel.RESULT_UNITS, **common},
+        },
+        "documentation": "docs/agent-interface.md",
+    }
+
+
+def cmd_describe(args) -> int:
+    info = describe()
+    if args.model:
+        info = info["models"][args.model]
+    print(json.dumps(jsonable(info), indent=2))
+    return 0
+
+
+def _print_model(summary: dict, workdir: Path) -> None:
+    keys = ("model", "status", "status_note", "parameters", "results", "checks", "all_checks_passed", "timing")
+    out = {k: summary[k] for k in keys if k in summary}
+    out["summary_path"] = str(Path(workdir) / "summary.json")
+    print(json.dumps(jsonable(out), indent=2))
+
+
 def cmd_doctor(args) -> int:
     from .tools import qualify_all, tool_manifest
 
@@ -79,23 +152,24 @@ def cmd_benchmark(args) -> int:
 def cmd_transformer(args) -> int:
     from .models.transformer_window import TransformerWindowModel
 
-    params = _parse_params(args.param)
+    params = _load_params(args)
     if args.interleave:
         params["interleaved"] = True
     model = TransformerWindowModel(Path(args.out), params=params, plots=not args.no_plots)
     summary = model.run(harmonic=not args.no_harmonic, levels=list(range(args.levels)))
-    print(json.dumps(jsonable({k: summary[k] for k in ("status", "results", "checks", "timing") if k in summary}), indent=2))
-    return 0 if summary.get("status") == "executed" else 1
+    _print_model(summary, model.workdir)
+    return 0 if summary.get("status") == "executed" and summary.get("all_checks_passed", True) else 1
 
 
 def cmd_heatsink(args) -> int:
     from .models.heatsink import HeatSinkModel
 
-    params = _parse_params(args.param)
-    params["h_W_per_m2_K"] = args.h
+    params = _load_params(args)
+    if args.h is not None:
+        params["h_W_per_m2_K"] = args.h
     model = HeatSinkModel(Path(args.out), params=params, plots=not args.no_plots)
     summary = model.run(levels=list(range(args.levels)))
-    print(json.dumps(jsonable({k: summary[k] for k in ("status", "results", "checks", "timing") if k in summary}), indent=2))
+    _print_model(summary, model.workdir)
     return 0 if summary.get("status") == "executed" and summary.get("all_checks_passed", True) else 1
 
 
@@ -130,17 +204,24 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--interleave", action="store_true", help="P-S-P interleaved winding arrangement")
     t.add_argument("--no-harmonic", action="store_true", help="skip the 100 kHz harmonic solve")
     t.add_argument("--levels", type=int, default=3, help="mesh refinement levels for the magnetostatic solves (default 3)")
-    t.add_argument("--param", action="append", help="override a parameter, key=value")
+    t.add_argument("--params-file", metavar="FILE", help="JSON object of parameter overrides (see: aipe-fieldsim describe transformer)")
+    t.add_argument("--param", action="append", help="override a parameter, key=value (JSON value); applied after --params-file")
     t.add_argument("--no-plots", action="store_true")
     t.set_defaults(func=cmd_transformer)
 
     hs = sub.add_parser("heatsink", help="3-D finned heat sink with two TO-247 sources and a convective film coefficient")
     hs.add_argument("--out", default="runs/heatsink")
-    hs.add_argument("--h", type=float, default=25.0, help="film coefficient W/m^2/K (25 natural, 80 forced)")
+    hs.add_argument("--h", type=float, default=None, help="film coefficient W/m^2/K (default 25; typical 25 natural, 80 forced air); "
+                    "overrides h_W_per_m2_K from --params-file")
     hs.add_argument("--levels", type=int, default=3, help="mesh refinement levels (default 3: 3 mm, 2 mm, 1.4 mm)")
-    hs.add_argument("--param", action="append", help="override a parameter, key=value")
+    hs.add_argument("--params-file", metavar="FILE", help="JSON object of parameter overrides (see: aipe-fieldsim describe heatsink)")
+    hs.add_argument("--param", action="append", help="override a parameter, key=value (JSON value); applied after --params-file")
     hs.add_argument("--no-plots", action="store_true")
     hs.set_defaults(func=cmd_heatsink)
+
+    ds = sub.add_parser("describe", help="print the models' parameters (defaults, units), result keys and output files as JSON")
+    ds.add_argument("model", nargs="?", choices=["transformer", "heatsink"])
+    ds.set_defaults(func=cmd_describe)
 
     r = sub.add_parser("report", help="collect summary.json files into results/benchmarks.md")
     r.add_argument("--runs", default="runs")
@@ -152,7 +233,24 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return args.func(args)
+    if args.command not in ("transformer", "heatsink"):
+        return args.func(args)
+    # The model commands print exactly one JSON object on stdout, also when they fail.
+    from .elmer import ElmerCaseError
+
+    def fail(code: int, kind: str, exc: BaseException) -> int:
+        message = exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
+        print(json.dumps({"status": "error", "error": kind, "message": str(message)}, indent=2))
+        return code
+
+    try:
+        return args.func(args)
+    except (KeyError, ValueError, FileNotFoundError) as exc:  # json.JSONDecodeError is a ValueError
+        return fail(2, "invalid_input", exc)
+    except ElmerCaseError as exc:
+        return fail(3, "solver_failed", exc)
+    except RuntimeError as exc:
+        return fail(3, "tool_unavailable_or_failed", exc)
 
 
 if __name__ == "__main__":

@@ -230,6 +230,29 @@ def leakage_from_mmf_profile(blocks: Sequence[tuple[float, float]], mean_turn_le
             "energy_per_unit_depth_J_per_m": energy_per_depth, "window_width_m": float(edges[-1])}
 
 
+def plate_fin_heatsink_resistance(areas: dict, h: float, k: float, fin_thickness: float, fin_height: float,
+                                  fin_length: float, bottom_convective: bool = False) -> dict:
+    """Closed-form references for a plate-fin heat sink with a uniform film coefficient ``h`` [K/W].
+
+    ``areas`` is :func:`aipe_fieldsim.geometry.finned_heatsink_areas`. Two references are returned:
+
+    - ``R_th_isothermal_limit_K_per_W`` = 1/(h A): the sink at one temperature (k -> infinity). It is a rigorous
+      lower bound of the hotspot resistance, because Q = h * int(T - T_amb) dA <= h A (T_max - T_amb).
+    - ``R_th_fin_theory_K_per_W`` = 1/(h (A_base + eta A_fins)) with the 1-D fin efficiency
+      eta = tanh(m L_c)/(m L_c), m = sqrt(h P/(k A_c)), P/A_c = 2 (l + t)/(l t), L_c = fin height + t/2. The base is
+      taken as isothermal, so in-plane heat spreading from the device footprints is NOT included; the FEM
+      footprint resistance is expected to lie above it.
+    """
+    a_fins = areas["fins_m2"]
+    a_base = areas["base_top_exposed_m2"] + areas["base_edges_m2"] + (areas["bottom_uncovered_m2"] if bottom_convective else 0.0)
+    m = math.sqrt(h * 2 * (fin_length + fin_thickness) / (k * fin_length * fin_thickness))
+    lc = fin_height + fin_thickness / 2
+    eta = math.tanh(m * lc) / (m * lc) if m * lc > 0 else 1.0
+    return {"R_th_isothermal_limit_K_per_W": 1.0 / (h * (a_base + a_fins)),
+            "R_th_fin_theory_K_per_W": 1.0 / (h * (a_base + eta * a_fins)),
+            "fin_efficiency": eta, "fin_parameter_mL": m * lc, "convective_area_m2": a_base + a_fins}
+
+
 def magnetising_inductance_reluctance(turns: int, mu_r: float, core_area: float, path_length: float,
                                       gap_length: float = 0.0) -> float:
     reluctance = path_length / (MU0 * mu_r * core_area) + gap_length / (MU0 * core_area)
