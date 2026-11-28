@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aipe-fieldsim"
-version = "0.1.0"
+version = "0.2.0"
 description = "Reproducible Gmsh + Elmer FEM field-simulation workflows (thermal, magnetostatic, eddy-current) with analytic benchmarks and AIPE evidence records."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,6 +29,7 @@ aipe-fieldsim = "aipe_fieldsim.cli:main"
 
 [project.urls]
 Repository = "https://github.com/AIPE-Labs/AIPE-Field-Simulation"
+Changelog = "https://github.com/AIPE-Labs/AIPE-Field-Simulation/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]
