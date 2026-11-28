@@ -92,8 +92,18 @@ class TransformerWindowModel(Model):
             "primary_width_m": 5.0e-3, "secondary_width_m": 5.0e-3,
             "interleaved": False,
             "mu_r_core": 2000.0, "fill_factor": 0.5, "sigma_cu_S_per_m": 5.8e7, "strand_diameter_m": 0.1e-3,
-            "h0_core_m": 2.0e-3, "h0_window_m": 1.0e-3,
+            # coarsest mesh sizes; None = derived from the winding build (see resolve_params)
+            "h0_core_m": None, "h0_window_m": None,
         }
+
+    def resolve_params(self) -> None:
+        """Mesh sizes follow the geometry unless given: five elements across the thinner winding build in the windows
+        on the coarsest level (1 mm for the default 5 mm builds), twice that in the core and the outer air."""
+        p = self.params
+        if p["h0_window_m"] is None:
+            p["h0_window_m"] = min(p["primary_width_m"], p["secondary_width_m"]) / 5
+        if p["h0_core_m"] is None:
+            p["h0_core_m"] = 2 * p["h0_window_m"]
 
     # ------------------------------------------------------------------ geometry
     def _layout(self) -> dict:

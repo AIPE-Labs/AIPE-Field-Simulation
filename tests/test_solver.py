@@ -151,3 +151,20 @@ def test_heatsink_default_brackets_analytic_references(solver_tools, tmp_path):
     r = {k: v["value"] for k, v in summary["results"].items()}
     assert r["R_th_isothermal_limit_K_per_W"] < r["R_th_fin_theory_K_per_W"] < r["R_th_footprint_mean_K_per_W"] <= r["R_th_hotspot_K_per_W"]
     assert 1.0 < r["R_th_footprint_vs_fin_theory_ratio"] < 1.15
+
+
+def test_heatsink_three_unequal_devices_and_plain_plate(solver_tools, tmp_path):
+    """More than two devices with different losses, and a plate without fins: energy is conserved and the area matches."""
+    from aipe_fieldsim.models import HeatSinkModel
+
+    params = {"device_count": 3, "footprint_offset_m": 15e-3, "device_powers_W": [10.0, 30.0, 20.0], "h_levels_m": [4.0e-3]}
+    summary = HeatSinkModel(tmp_path / "three", params=params, tools=solver_tools, plots=False).run(levels=(0,))
+    assert summary["all_checks_passed"], summary["checks"]
+    r = {k: v["value"] for k, v in summary["results"].items()}
+    assert r["Q_convective_W"] == pytest.approx(60.0, rel=1e-6)
+    assert r["T_footprint_2_mean_K"] > r["T_footprint_3_mean_K"] > r["T_footprint_1_mean_K"]  # ordered as the losses
+
+    plate = {"fin_count": 0, "h_W_per_m2_K": 2000.0, "base_thickness_m": 10e-3, "device_power_W": 150.0}
+    summary = HeatSinkModel(tmp_path / "plate", params=plate, tools=solver_tools, plots=False).run(levels=(0,))
+    assert summary["all_checks_passed"], summary["checks"]
+    assert summary["results"]["Q_convective_W"]["value"] == pytest.approx(300.0, rel=1e-6)
