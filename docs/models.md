@@ -1,9 +1,12 @@
-# DAB-relevant models (executed)
+# Models (executed)
 
 Both models are parametric Gmsh + Elmer workflows driven by `aipe-fieldsim`; every number below comes from
 an executed run whose `summary.json` carries the parameters, mesh levels, consistency checks and evidence
 fragments. They are verified against analytical references and self-consistency checks, not against
-measurements (see [validation.md](validation.md)).
+measurements (see [validation.md](validation.md), which lists what each model is checked against). The numbers
+below are for the default parameters, which describe the 10 kW DAB example; every dimension, material value,
+current and loss is a parameter (`aipe-fieldsim describe`, [agent-interface.md](agent-interface.md)), and
+[scaling.md](scaling.md) says which construction assumptions hold at other power levels.
 
 ## (e) 2-D E-core transformer window (`aipe-fieldsim transformer`)
 
@@ -28,7 +31,10 @@ aipe-fieldsim transformer --interleave --no-harmonic --out runs/transformer_inte
 | F_R Litz proximity estimate (0.1 mm strands) | 3.37 | 1.62 | **analytical post-processing estimate** (squared-field-derivative method on the magnetostatic field, strand diameter << δ_Cu = 0.209 mm) |
 | F_R homogenised solid block, 100 kHz | 16.0 | not run (`--no-harmonic`) | **approximation**: σ_eff = fill·σ_Cu = 2.9e7 S/m (δ_eff = 0.30 mm), each block carries its N·I (enforced by superposing 4 unit-source harmonic solves, residual 3e-16) but current redistributes freely inside the block as in a one-turn massive conductor; it is not a Litz or multi-turn foil loss prediction |
 
-Run time 65 s (static solves 1-4 s each; the four 100 kHz unit solves on a 0.12 mm window mesh take 55 s).
+Run time 65 s on the recording workstation (static solves 1-4 s each; the four 100 kHz unit solves on a 0.12 mm
+window mesh take 55 s) and 101 s on a GitHub-hosted runner. The coarsest mesh size defaults to a fifth of the
+thinner winding build (1 mm here) and halves per level; the harmonic mesh uses 2.5 elements per homogenised
+skin depth, so its size grows with window area times frequency.
 Why the harmonic solve is done by superposition: a single harmonic solve with an impressed current density in a
 conductive block lets the induced eddy currents cancel the impressed current (net block current -> 0), which is
 not a winding. Enforcing the block currents makes the homogenised problem well-posed; it remains an
@@ -54,6 +60,11 @@ aipe-fieldsim heatsink --h 80 --out runs/heatsink_h80    # forced-convection fil
 | Mesh levels (tetrahedra) / T_max | 22010 / 50893 / 113008; 353.33 / 353.39 / 353.42 K | same meshes; 319.64 / 319.70 / 319.73 K |
 | Richardson-extrapolated T_max | 353.46 K | 319.77 K |
 | Run time (3 levels) | 13.4 s | 13.3 s |
+
+`device_count` devices sit in a row along the base length (pitch `2 * footprint_offset_m`, centred; two by
+default), each with `device_power_W` or its own entry in `device_powers_W`; `fin_count = 0` gives a plain plate.
+Since 0.2.0 each run also reports the analytic lower bound 1/(hA) = 1.222 K/W and the 1-D fin-theory resistance
+for comparison with the FEM values above.
 
 Energy conservation is verified both from SaveScalars and from an independent numpy boundary integral over
 the VTU faces (agreement 2e-12). The film coefficient is an input, not a CFD result (see

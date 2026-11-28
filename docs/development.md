@@ -25,7 +25,9 @@ No administrator rights are needed: unpack the portable Elmer zip anywhere and p
 (see the tool discovery order in [architecture.md](architecture.md)).
 
 On Ubuntu 20.04-24.04 Elmer comes from the ElmerCSC PPA (this is what CI uses; the package is versioned
-`9.0-0ppa...` and its binaries report v26.2). Ubuntu 26.04 has neither an archive package nor a PPA build yet.
+`9.0-0ppa...` and its binaries report v26.2; the PPA is rebuilt nightly from the development branch, so CI records
+the exact package version in the `model-runs` artifact and the comparison with `results/` is what detects a
+change in Elmer). Ubuntu 26.04 has neither an archive package nor a PPA build yet.
 The Gmsh wheel needs the system OpenGL/X11 client libraries even when it runs headless:
 
 ```bash
@@ -57,9 +59,10 @@ pytest                                                   # unit tests + solver t
 ## Tests
 
 ```bash
-pytest                 # 44 tests: 34 unit tests (SIF templating, VTU reader, SaveData parsers, analytic formulas,
-                       #           tool discovery, mesh inspection, hashing, evidence, materials/physics, aipe.yaml),
-                       #           2 Gmsh-only mesh tests (heat-sink geometry, AIPE-CAD-Agent STEP import), 8 solver tests
+pytest                 # unit tests (SIF templating, VTU reader, SaveData parsers, analytic formulas, tool discovery,
+                       #   mesh inspection, hashing, evidence, materials/physics, CLI description and errors, aipe.yaml),
+                       # Gmsh-only mesh tests (heat-sink and window geometries, AIPE-CAD-Agent STEP import)
+                       # and 12 solver tests
 pytest -m "not solver" # unit and mesh tests only (no Elmer needed)
 AIPE_REQUIRE_SOLVER=1 pytest -m solver   # fail instead of skip when Elmer or Gmsh is missing
 ```
@@ -76,7 +79,7 @@ exists (`python ../AIPE-Registry/scripts/validate.py aipe.yaml ../AIPE-Core/aipe
 
 | Job | Runner | What it executes |
 | --- | --- | --- |
-| unit tests (Python 3.10, 3.11, 3.12) | `ubuntu-latest` | `pytest -m "not solver"` with `AIPE_REQUIRE_GMSH=1`: unit tests plus the Gmsh heat-sink geometry test |
-| executed Gmsh + Elmer solver tests and heat-sink example | `ubuntu-24.04` (Elmer from the ElmerCSC PPA) | `aipe-fieldsim doctor --qualify` (known-answer Gmsh and Elmer cases), `pytest -m solver` with `AIPE_REQUIRE_SOLVER=1` and an assertion that no solver test was skipped, then both examples end to end ([`heatsink_to247`](../examples/heatsink_to247/README.md), [`dab_10kw_heatsink`](../examples/dab_10kw_heatsink/README.md)); their figures, reports and summaries are uploaded as the `heatsink-example-results` and `dab-heatsink-example-results` artifacts |
+| unit tests (Python 3.10, 3.11, 3.12, 3.13) | `ubuntu-latest` | `pytest -m "not solver"` with `AIPE_REQUIRE_GMSH=1`: unit tests plus the Gmsh heat-sink geometry test |
+| executed Gmsh + Elmer solver tests and heat-sink example | `ubuntu-24.04` (Elmer from the ElmerCSC PPA) | `aipe-fieldsim doctor --qualify` (known-answer Gmsh and Elmer cases), `pytest -m solver` with `AIPE_REQUIRE_SOLVER=1` and an assertion that no solver test was skipped (including the two analytical-limit tests), both models at their defaults through the CLI compared with `results/` by `scripts/compare_with_recorded.py` (table in the run summary, `model-runs` artifact), then both examples end to end ([`heatsink_to247`](../examples/heatsink_to247/README.md), [`dab_10kw_heatsink`](../examples/dab_10kw_heatsink/README.md)); their figures, reports and summaries are uploaded as the `heatsink-example-results` and `dab-heatsink-example-results` artifacts |
 
 The solver job is pinned to 24.04 because the PPA publishes no build for 26.04 (the current `ubuntu-latest`).

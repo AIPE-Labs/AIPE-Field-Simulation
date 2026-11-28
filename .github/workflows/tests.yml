@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12']
+        python-version: ['3.10', '3.11', '3.12', '3.13']
     env:
       AIPE_REQUIRE_GMSH: '1'  # mesh-marked tests must execute, not skip
     steps:
@@ -87,7 +87,7 @@ jobs:
           time aipe-fieldsim heatsink --h 25 --out runs/models/heatsink_h25 > runs/models/heatsink_h25.stdout.json
           time aipe-fieldsim heatsink --h 80 --out runs/models/heatsink_h80 > runs/models/heatsink_h80.stdout.json
       - name: Compare the executed models with the recorded runs in results/ (1 %; fails on a difference or a failed check)
-        run: python scripts/compare_with_recorded.py runs/models --json runs/models/comparison-with-recorded.json
+        run: python scripts/compare_with_recorded.py runs/models --json runs/models/comparison-with-recorded.json --markdown "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -125,3 +125,6 @@ jobs:
           name: dab-heatsink-example-results
           path: runs/example-dab-results
           if-no-files-found: ignore
+      - name: Model timing (last lines of the job log)
+        if: always()
+        run: python scripts/compare_with_recorded.py runs/models | tail -n 1
