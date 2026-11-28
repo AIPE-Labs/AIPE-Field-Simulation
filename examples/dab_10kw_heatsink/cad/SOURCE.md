@@ -1,6 +1,6 @@
 # CAD source
 
-Copied unchanged from [AIPE-CAD-Agent](https://github.com/FulongLi/AIPE-CAD-Agent) commit
+Copied unchanged from [AIPE-CAD-Agent](https://github.com/FulongLi/AIPE-CAD-Agent) (still on the personal account at the time of writing) commit
 `b81bf693389daa732dc9ee2c686ab3a897f26f81` (2026-10-22), `examples/dab-10kw/` (MIT licence):
 
 | File here | Original |
