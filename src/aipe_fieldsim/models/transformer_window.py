@@ -40,12 +40,46 @@ from ..sif import (Section, Sif, calcfields_solver, constants, header, mgdyn2d_s
 from .base import Model
 
 
+def window_params_from_core_dimensions(dims: dict) -> dict:
+    """Map E-core outline dimensions [m] onto the window parameters of :class:`TransformerWindowModel`.
+
+    ``dims`` uses the names of the AIPE-Magnetics-Database E-core records (assembled pair of E halves):
+    ``length_a`` (overall width), ``height_b_half`` (height of one half), ``depth_c``, ``centre_leg_width``,
+    ``window_width_total`` (distance between the inner faces of the outer legs) and ``window_height_half``.
+    Only plain numbers are read, so no database package is needed.
+    """
+    wc = float(dims["centre_leg_width"])
+    params = {
+        "centre_leg_width_m": wc,
+        "window_width_m": (float(dims["window_width_total"]) - wc) / 2,
+        "window_height_m": 2 * float(dims["window_height_half"]),
+        "outer_leg_width_m": (float(dims["length_a"]) - float(dims["window_width_total"])) / 2,
+        "yoke_thickness_m": float(dims["height_b_half"]) - float(dims["window_height_half"]),
+        "core_depth_m": float(dims["depth_c"]),
+    }
+    bad = {k: v for k, v in params.items() if not v > 0}
+    if bad:
+        raise ValueError(f"core dimensions give non-positive window parameters: {bad}")
+    return params
+
+
 class TransformerWindowModel(Model):
     name = "transformer_window_2d"
     title = "2-D E-core transformer window (leakage, magnetising, homogenised AC loss)"
     description = ("Planar cross-section of an E-core with parametrised window and winding blocks (N1=21, N2=10 by default, "
                    "optional P-S-P interleaving). Elmer MgDyn2D magnetostatics for leakage and magnetising inductance from "
                    "stored energy; MgDyn2DHarmonic at 100 kHz with homogenised winding conductivity for an approximate AC loss factor.")
+
+    # result keys of summary.json and their units (the F_R_homogenised_* ... harmonic_unit_solves keys need the harmonic solve)
+    RESULT_UNITS = {
+        "L_leakage_primary_H": "H", "L_leakage_primary_1d_estimate_H": "H", "L_leakage_richardson_H": "H",
+        "leakage_energy_window_fraction": "1", "max_B_window_T": "T", "L_magnetising_primary_H": "H",
+        "L_magnetising_reluctance_estimate_H": "H", "turns_ratio": "1", "mean_turn_length_m": "m",
+        "F_R_litz_proximity_estimate": "1", "skin_depth_copper_m": "m", "F_R_homogenised_block": "1",
+        "F_R_homogenised_primary": "1", "F_R_homogenised_secondary": "1", "P_ac_homogenised_W_per_m": "W/m",
+        "P_dc_reference_W_per_m": "W/m", "sigma_eff_S_per_m": "S/m", "skin_depth_homogenised_m": "m",
+        "harmonic_unit_solves": "1",
+    }
 
     def default_params(self) -> dict:
         return {
@@ -58,8 +92,18 @@ class TransformerWindowModel(Model):
             "primary_width_m": 5.0e-3, "secondary_width_m": 5.0e-3,
             "interleaved": False,
             "mu_r_core": 2000.0, "fill_factor": 0.5, "sigma_cu_S_per_m": 5.8e7, "strand_diameter_m": 0.1e-3,
-            "h0_core_m": 2.0e-3, "h0_window_m": 1.0e-3,
+            # coarsest mesh sizes; None = derived from the winding build (see resolve_params)
+            "h0_core_m": None, "h0_window_m": None,
         }
+
+    def resolve_params(self) -> None:
+        """Mesh sizes follow the geometry unless given: five elements across the thinner winding build in the windows
+        on the coarsest level (1 mm for the default 5 mm builds), twice that in the core and the outer air."""
+        p = self.params
+        if p["h0_window_m"] is None:
+            p["h0_window_m"] = min(p["primary_width_m"], p["secondary_width_m"]) / 5
+        if p["h0_core_m"] is None:
+            p["h0_core_m"] = 2 * p["h0_window_m"]
 
     # ------------------------------------------------------------------ geometry
     def _layout(self) -> dict:
@@ -81,8 +125,11 @@ class TransformerWindowModel(Model):
                 x += p["insulation_gap_m"]
             blocks.append({"winding": winding, "section": section, "xmin": x, "xmax": x + width, "ymin": y0, "ymax": y1, "turns": turns})
             x += width
-        if x > wc / 2 + bw:
-            raise ValueError("winding blocks do not fit into the window width")
+        if x > wc / 2 + bw + 1e-12:
+            raise ValueError(f"winding blocks do not fit into the window width: they end {1e3 * (x - wc / 2):.3g} mm from the centre leg, "
+                             f"the window is {1e3 * bw:.3g} mm wide (clearance_centre_m + block widths + insulation_gap_m)")
+        if hb <= 0:
+            raise ValueError("winding_margin_m leaves no winding height (window_height_m - 2 winding_margin_m <= 0)")
         core = {"xmin": -(wc / 2 + bw + wo), "xmax": wc / 2 + bw + wo, "ymin": -(hw / 2 + ty), "ymax": hw / 2 + ty}
         window_r = {"xmin": wc / 2, "xmax": wc / 2 + bw, "ymin": -hw / 2, "ymax": hw / 2}
         m = p["air_margin_m"]
@@ -116,24 +163,38 @@ class TransformerWindowModel(Model):
             occ.fragment([(2, tags[0])], [(2, t) for t in tags[1:]])
             occ.synchronize()
 
-            # Frame-shaped regions (core, air) have centroids inside other rectangles, so classify every
-            # resulting surface by a probe point that is known to lie inside exactly one region.
+            # Classify every surface of the fragmented model by its bounding box. A winding block is the surface whose
+            # box is the block rectangle; the core and the outer air are the two frames whose boxes are the core and
+            # air rectangles; everything else lies inside a window and is air. This also holds when the blocks span the
+            # full window height or width and cut the window air into several separate strips.
             core, air, p = lay["core"], lay["air"], self.params
-            probes = [
-                ("core", (0.0, 0.5 * (p["window_height_m"] / 2 + core["ymax"]))),           # top yoke
-                ("air", (0.5 * (core["xmax"] + air["xmax"]), 0.0)),                           # outer air frame
-                ("air", (wr["xmin"] + 0.5 * p["clearance_centre_m"], 0.0)),                   # right window air
-                ("air", (-(wr["xmin"] + 0.5 * p["clearance_centre_m"]), 0.0)),                # left window air
-            ]
-            for name, r in rect_defs:
-                if name not in ("air", "core") and not name.startswith("window"):
-                    probes.append((name, (0.5 * (r["xmin"] + r["xmax"]), 0.5 * (r["ymin"] + r["ymax"]))))
+            tol = 1e-6  # OCC bounding boxes are padded by 1e-7
+
+            def same(box, r):
+                return (abs(box[0] - r["xmin"]) < tol and abs(box[1] - r["ymin"]) < tol and
+                        abs(box[3] - r["xmax"]) < tol and abs(box[4] - r["ymax"]) < tol)
+
+            def within(box, r):
+                return (box[0] > r["xmin"] - tol and box[1] > r["ymin"] - tol and
+                        box[3] < r["xmax"] + tol and box[4] < r["ymax"] + tol)
+
+            rects = dict(rect_defs)
+            block_names = [n for n, _ in rect_defs if n not in ("air", "core") and not n.startswith("window")]
             groups: dict[str, list[int]] = {}
             for dim, tag in gmsh.model.getEntities(2):
-                hits = [name for name, (px, py) in probes if gmsh.model.isInside(dim, tag, [px, py, 0.0])]
-                if len(set(hits)) != 1:
-                    raise RuntimeError(f"surface {tag} matched probes {hits}; geometry classification failed")
+                box = occ.getBoundingBox(dim, tag)
+                hits = [n for n in block_names if same(box, rects[n])]
+                if not hits:
+                    if same(box, core):
+                        hits = ["core"]
+                    elif same(box, air) or within(box, rects["window_r"]) or within(box, rects["window_l"]):
+                        hits = ["air"]
+                if len(hits) != 1:
+                    raise RuntimeError(f"surface {tag} with bounding box {box} matched {hits}; geometry classification failed")
                 groups.setdefault(hits[0], []).append(tag)
+            missing = [n for n in ["core", "air"] + block_names if n not in groups]
+            if missing:
+                raise RuntimeError(f"no surface found for {missing}; geometry classification failed")
             order = ["core", "air"] + [n for n, _ in rect_defs if n not in ("air", "core") and not n.startswith("window")]
             names = {}
             for n, name in enumerate(order, start=1):
@@ -264,7 +325,7 @@ class TransformerWindowModel(Model):
             "2-D planar model: end effects and the real 3-D turn geometry are ignored; energies per unit depth are scaled by "
             "MLT/2 (leakage) and the core depth (magnetising).",
             "Winding blocks carry uniform current density (stranded assumption) in the magnetostatic solves.",
-            "The 100 kHz AC loss factor uses a HOMOGENISED solid-block conductivity (sigma_eff = fill * sigma_cu); each block "
+            f"The {p['frequency_Hz']/1e3:g} kHz AC loss factor uses a HOMOGENISED solid-block conductivity (sigma_eff = fill * sigma_cu); each block "
             "carries its total N*I (enforced by superposing unit-source solves) but current may redistribute freely inside the "
             "block as in a single massive conductor. It is an approximation indicator (close to a one-turn foil of the block "
             "width), not a Litz or multi-turn foil winding loss prediction.",
@@ -444,7 +505,7 @@ class TransformerWindowModel(Model):
                                 inputs={**self.params, "sigma_eff_S_per_m": sigma_eff},
                                 description=f"harmonic unit-source solve (homogenised blocks), source in {name}")
                 evidence.append(simulation_evidence(f"evidence.{self.name}.harmonic.{name}",
-                                                    f"100 kHz harmonic unit-source solve with homogenised winding conductivity, source block {name}.",
+                                                    f"{p['frequency_Hz']/1e3:g} kHz harmonic unit-source solve with homogenised winding conductivity, source block {name}.",
                                                     self.started_at, tool_attr, [artifact_record(case_k.case_dir / "case.json", self.workdir)],
                                                     [f"assumption.{self.name}.parameters"]))
             coeff = np.linalg.solve(M, targets)  # impressed densities (complex) reproducing the target block currents
@@ -476,8 +537,8 @@ class TransformerWindowModel(Model):
             (self.workdir / "harmonic_homogenised_superposition.json").write_text(json.dumps(combo, indent=2), encoding="utf-8")
             if self.plots:
                 tri_plot(mesh_h, cell_to_nodal(mesh_h, np.abs(J_tot)), self.workdir / "harmonic_J_magnitude.png",
-                         "Homogenised-block |J| at 100 kHz with enforced block currents (approximation)", "|J| [A/m^2]")
-                tri_plot(mesh_h, np.abs(A_tot), self.workdir / "harmonic_A_magnitude.png", "Homogenised-block |Az| at 100 kHz", "|Az| [Wb/m]")
+                         f"Homogenised-block |J| at {p['frequency_Hz']/1e3:g} kHz with enforced block currents (approximation)", "|J| [A/m^2]")
+                tri_plot(mesh_h, np.abs(A_tot), self.workdir / "harmonic_A_magnitude.png", f"Homogenised-block |Az| at {p['frequency_Hz']/1e3:g} kHz", "|Az| [Wb/m]")
             timing["harmonic_homogenised_s"] = round(time.perf_counter() - t_h, 3)
             results.update({
                 "F_R_homogenised_block": self.result(f_r_hom, "1", "P_ac/P_dc of HOMOGENISED solid winding blocks carrying N*I each "
