@@ -20,7 +20,8 @@ import numpy as np
 
 from ..elmer import ElmerCase
 from ..evidence import assumption_evidence, simulation_evidence
-from ..geometry import finned_heatsink
+from ..analytic import plate_fin_heatsink_resistance
+from ..geometry import finned_heatsink, finned_heatsink_areas
 from ..hashing import artifact_record
 from ..materials import get_material
 from ..meshing import generate, gmsh_session, set_mesh_size, write_msh2
@@ -50,6 +51,14 @@ class HeatSinkModel(Model):
     description = ("Aluminium base plate with straight fins; two 20 W TO-247 footprints as heat-flux boundaries on the bottom; "
                    "convective film coefficient on the exposed faces; Elmer HeatSolve on Gmsh tetrahedra with a mesh-refinement study "
                    "and an energy-conservation check.")
+
+    # result keys of summary.json and their units
+    RESULT_UNITS = {
+        "T_max_K": "K", "T_rise_hotspot_K": "K", "T_footprint_1_mean_K": "K", "T_footprint_2_mean_K": "K",
+        "R_th_hotspot_K_per_W": "K/W", "R_th_footprint_mean_K_per_W": "K/W", "Q_convective_W": "W",
+        "convective_area_m2": "m^2", "h_W_per_m2_K": "W/m^2/K", "R_th_isothermal_limit_K_per_W": "K/W",
+        "R_th_fin_theory_K_per_W": "K/W", "R_th_footprint_vs_fin_theory_ratio": "1",
+    }
 
     def default_params(self) -> dict:
         return dict(HEATSINK_DEFAULTS)
@@ -92,7 +101,7 @@ class HeatSinkModel(Model):
         tool_attr = self.tools.attributions()
         evidence = [assumption_evidence(f"assumption.{self.name}.parameters",
                                         f"Heat sink geometry, h = {hc} W/m^2/K film coefficient (supplied value, not a CFD result), "
-                                        f"T_ambient = {t_amb} K, two {q_dev} W TO-247 footprints.", self.started_at)]
+                                        f"T_ambient = {t_amb} K, two {q_dev} W device footprints of {p['footprint_length_m']*1e3:g} mm x {p['footprint_width_m']*1e3:g} mm.", self.started_at)]
         rows = []
         timing = {}
         last = None
@@ -173,28 +182,43 @@ class HeatSinkModel(Model):
         conv = convergence_table(rows, "T_max_K")
         checks = [
             self.check("energy_conservation", last["energy_balance_residual_rel"], 1e-6,
-                       "|h*(int T dA - T_amb A) - 40 W| / 40 W on the finest mesh (Robin integral from SaveScalars)"),
+                       f"|h*(int T dA - T_amb A) - {q_total:g} W| / {q_total:g} W on the finest mesh (Robin integral from SaveScalars)"),
             self.check("vtu_vs_savescalars_convective_heat", self.rel(last["Q_convective_vtu_W"], last["Q_convective_W"]), 1e-6,
                        "independent numpy boundary integral from the VTU vs SaveScalars"),
-            self.check("footprint_area", self.rel(last["footprint_area_m2"], fp_area), 1e-9, "imprinted footprint area vs 16 mm x 21 mm"),
+            self.check("footprint_area", self.rel(last["footprint_area_m2"], fp_area), 1e-9, f"imprinted footprint area vs {p['footprint_length_m']*1e3:g} mm x {p['footprint_width_m']*1e3:g} mm"),
         ]
         if len(rows) >= 2:
             checks.append(self.check("T_max_mesh_sensitivity", abs(rows[-1]["T_max_K"] - rows[-2]["T_max_K"]) / (rows[-1]["T_max_K"] - t_amb), 2e-2,
                                      "relative change of the hotspot temperature rise between the two finest meshes"))
+        ref = plate_fin_heatsink_resistance(finned_heatsink_areas(p), hc, p["k_W_per_m_K"], p["fin_thickness_m"], p["fin_height_m"],
+                                            p["base_width_m"], bottom_convective=p["bottom_convective"])
+        r_bound = 1.0 / (hc * last["convective_area_m2"])
+        checks.append(self.check("hotspot_above_isothermal_limit", max(0.0, r_bound - last["R_th_hotspot_K_per_W"]) / r_bound, 1e-9,
+                                 "R_th(hotspot) >= 1/(h A): rigorous lower bound (uniform-temperature sink) with the meshed convective area"))
+        checks.append(self.check("convective_area_vs_closed_form", self.rel(last["convective_area_m2"], ref["convective_area_m2"]), 1e-9,
+                                 "meshed convective area vs the closed-form plate-fin area"))
         results = {
             "T_max_K": self.result(last["T_max_K"], "K", "hotspot (finest mesh)"),
             "T_rise_hotspot_K": self.result(last["T_max_K"] - t_amb, "K", "above ambient"),
-            "T_footprint_1_mean_K": self.result(last["T_footprint_1_mean_K"], "K", "area-mean over the TO-247 footprint"),
+            "T_footprint_1_mean_K": self.result(last["T_footprint_1_mean_K"], "K", "area-mean over the device footprint"),
             "T_footprint_2_mean_K": self.result(last["T_footprint_2_mean_K"], "K", ""),
-            "R_th_hotspot_K_per_W": self.result(last["R_th_hotspot_K_per_W"], "K/W", "(T_max - T_amb)/40 W"),
-            "R_th_footprint_mean_K_per_W": self.result(last["R_th_footprint_mean_K_per_W"], "K/W", "(mean footprint T - T_amb)/40 W"),
-            "Q_convective_W": self.result(last["Q_convective_W"], "W", "must equal the 40 W input"),
+            "R_th_hotspot_K_per_W": self.result(last["R_th_hotspot_K_per_W"], "K/W", f"(T_max - T_amb)/{q_total:g} W"),
+            "R_th_footprint_mean_K_per_W": self.result(last["R_th_footprint_mean_K_per_W"], "K/W", f"(mean footprint T - T_amb)/{q_total:g} W"),
+            "Q_convective_W": self.result(last["Q_convective_W"], "W", f"must equal the {q_total:g} W input"),
             "convective_area_m2": self.result(last["convective_area_m2"], "m^2", ""),
             "h_W_per_m2_K": self.result(hc, "W/m^2/K", "supplied film coefficient (no CFD)"),
+            "R_th_isothermal_limit_K_per_W": self.result(ref["R_th_isothermal_limit_K_per_W"], "K/W",
+                                                         "analytic 1/(h A), k -> infinity; lower bound of the hotspot resistance"),
+            "R_th_fin_theory_K_per_W": self.result(ref["R_th_fin_theory_K_per_W"], "K/W",
+                                                   f"analytic 1-D fin theory with an isothermal base (fin efficiency {ref['fin_efficiency']:.4f}); "
+                                                   "no heat spreading from the footprints"),
+            "R_th_footprint_vs_fin_theory_ratio": self.result(last["R_th_footprint_mean_K_per_W"] / ref["R_th_fin_theory_K_per_W"], "1",
+                                                              "FEM mean-footprint resistance / fin theory; the excess is the spreading "
+                                                              "resistance the 1-D estimate omits"),
         }
         limitations = [
-            "The film coefficient h is a supplied uniform value (25 natural / 80 forced as typical inputs); no CFD or radiation is modelled.",
-            "Heat enters as a uniform flux over the TO-247 footprint (no package, TIM or spreading inside the device).",
+            "The film coefficient h is a supplied uniform value (25 natural / 80 forced air as typical inputs); no CFD or radiation is modelled.",
+            "Heat enters as a uniform flux over each device footprint (no package, TIM or spreading inside the device).",
             "Uncovered base bottom treated as adiabatic unless bottom_convective is true.",
             "Linear, temperature-independent aluminium conductivity; no contact resistances.",
         ]
