@@ -6,7 +6,7 @@ outputs with pure numpy, and records every case as an auditable directory
 (mesh, SIF, logs, numerical results, tool versions, SHA-256 hashes).
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .tools import ToolInfo, find_gmsh, find_elmer, qualify_all  # noqa: F401
 from .elmer import ElmerCase, ElmerTools, ElmerCaseError  # noqa: F401

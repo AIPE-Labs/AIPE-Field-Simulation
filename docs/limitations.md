@@ -11,7 +11,12 @@ checks only; nothing in this repository is validated against measurements ([vali
 | Discrete-turn / Litz / foil AC winding loss with circuit coupling (Elmer `CircuitsAndDynamics`) | not implemented; homogenised solid-block solve and SFD strand estimate only, both labelled approximations | `summary.json` `limitations` |
 | Core loss, saturation, temperature-dependent materials, thermal-electromagnetic coupling | not modelled (linear μr, constant k) | - |
 | Measured validation of any result | none | - |
+| Comparison with a published case | none | - |
+| Magnetising inductance | no analytical limit and no mesh study; compared with a reluctance estimate only | [validation.md](validation.md) |
 | ElmerGrid `.grd` writer | single-cell 2-D rectangles only | `src/aipe_fieldsim/grd.py` |
+
+What the models assume about the construction of the transformer and the heat sink, and where those
+assumptions stop holding between a few kilowatts and a hundred, is in [scaling.md](scaling.md).
 
 Further model-specific approximations (homogenised 100 kHz winding solve, squared-field-derivative Litz
 estimate, supplied film coefficients) are explained next to the results in [models.md](models.md).

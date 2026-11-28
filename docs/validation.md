@@ -50,6 +50,19 @@ Run times (this workstation, serial): slab 1.0 s, coax 1.6 s, skin 1.0 s, fin 9.
 The DAB-relevant models (2-D transformer window, 3-D heat sink) and their executed results are documented in
 [models.md](models.md).
 
+## What each model is checked against
+
+| Model | Analytical limit | Mesh convergence | Other executed checks | Published case | Measurement |
+| --- | --- | --- | --- | --- | --- |
+| Transformer window, leakage inductance | **Yes, since 0.2.0.** With the winding blocks over the full window height and μr = 1e6 the leakage field is exactly one-dimensional, so the 1-D MMF-diagram formula is the exact solution of the 2-D problem. `test_transformer_leakage_analytic_limit` requires agreement within 0.5 % on the second mesh level and an error that falls with refinement. This checks the field solution, sources and energy integral; it does **not** check the scaling by half the mean turn length. | Three levels, observed order 2.0, Richardson value reported | ampere-turn balance, Elmer energy = numpy energy, block current integral | none | none |
+| Transformer window, magnetising inductance | No. Compared only with the reluctance estimate N²μ0μrA/l, which is 16 % lower for the default core; the difference is not resolved into corner and path-length effects. | Not studied (solved on the finest leakage mesh only) | Elmer energy = numpy energy | none | none |
+| Transformer window, winding loss factors | The harmonic solver itself is verified by the skin-depth benchmark (c). The homogenised-block factor and the strand-level estimate have no reference: they are approximations and are labelled as such. | Not studied | block currents enforced to 1e-6 | none | none |
+| Heat sink (`HeatSinkModel`) | **Yes, since 0.2.0.** With k = 2e4 W/m/K the sink is isothermal and the temperature rise must equal Q/(hA); `test_heatsink_isothermal_analytic_limit` requires 0.2 %. At aluminium conductivity every run reports the rigorous lower bound 1/(hA) and the 1-D fin-theory resistance; the FEM footprint resistance lies about 5 % above fin theory for the default sink, the excess being heat spreading that fin theory omits. The 3-D fin benchmark (d) verifies conduction with convection on the same element type. | Three levels; hotspot rise changes by 0.06 % between the two finest | energy conservation (1e-6), independent boundary integral from the VTU, footprint and convective areas against closed form | none | none |
+| Heat sink from CAD (`CadHeatSinkModel`) | No direct limit; linearity in the loss is checked. | Three levels in the example | energy conservation, volumes and areas against the CAD metadata | none | none |
+
+The film coefficient of both heat-sink models is an input. No result here says whether a given fan or coolant
+flow produces that coefficient.
+
 ## Re-execution in continuous integration (Ubuntu 24.04, Elmer 26.2, Gmsh 4.15.2)
 
 The tables above are the recorded Windows runs. Independently, every push re-executes on GitHub Actions: the
@@ -59,6 +72,15 @@ of both models with the tolerances in `tests/test_solver.py`, and the complete h
 compares itself with the recorded `results/heatsink_h25` run and fails if the hotspot temperature rise differs by
 more than 1 %. On a different OS, Elmer build and mesh (21983 vs 22010 tetrahedra on the coarsest level) the
 difference was 7.6e-5. The example's committed outputs carry the CI run that produced them.
+
+Since 0.2.0 the same job also runs both models at their defaults through the command line and compares every
+scalar result with the recorded runs (`scripts/compare_with_recorded.py`, 1 %). In run
+[46186843607](https://github.com/AIPE-Labs/AIPE-Field-Simulation/actions/runs/46186843607) (Ubuntu 24.04,
+Elmer 26.2 from the ElmerCSC PPA, Gmsh 4.15.2) the transformer window reproduced the Windows / Elmer 9.0 values
+to rounding error (the 2-D mesh is identical and the solver is direct), and the heat sink agreed within 1.6e-4
+(the tetrahedral mesh differs slightly between platforms). The transformer run with all three levels and the
+harmonic solves took 101 s on the hosted runner, the interleaved static run 12 s. This is agreement between
+two executions of the same model, which guards against platform and version drift; it is not validation.
 
 ## What "verified" means here, and what it does not
 
