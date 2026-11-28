@@ -6,13 +6,13 @@ domains: [power-electronics, thermal-management, magnetics]
 description: Reproducible open-source field-simulation workflows (Gmsh meshing, ElmerGrid conversion, ElmerSolver FEM) for power-electronics thermal conduction, 2-D magnetostatics and 2-D eddy currents, with analytically verified benchmarks, mesh-convergence studies, DAB transformer-window and heat-sink parametric models, and AIPE evidence records (SI units, tool versions, SHA-256 artifacts).
 status: experimental
 maturity: prototype
-repository: https://github.com/FulongLi/AIPE-Field-Simulation
+repository: https://github.com/AIPE-Labs/AIPE-Field-Simulation
 license: MIT
 capabilities: [fem-thermal-conduction, fem-magnetostatics-2d, fem-eddy-current-2d, analytic-benchmark-verification, simulation-case-provenance]
 inputs:
   - {name: model-parameters, description: 'SI parameter dictionaries (geometry, materials, currents, film coefficients) passed to the benchmark and model classes or the CLI.'}
   - {name: cad-step-model, description: 'Optional AIPE-CAD-Agent STEP model and metadata.json of a heat sink with <device>.pad/<device>.tab solids (models.CadHeatSinkModel).'}
-  - {name: engineering-state, description: 'Optional AIPE-Core Engineering State whose operating point supplies currents, frequency and ambient temperature (mapping done by the caller).', schema: 'https://raw.githubusercontent.com/FulongLi/AIPE-Core/v0.1.0/schemas/engineering-state.schema.json'}
+  - {name: engineering-state, description: 'Optional AIPE-Core Engineering State whose operating point supplies currents, frequency and ambient temperature (mapping done by the caller).', schema: 'https://raw.githubusercontent.com/AIPE-Labs/AIPE-Core/v0.1.0/schemas/engineering-state.schema.json'}
 outputs:
   - {name: case-directory, description: 'Mesh source, Elmer mesh database, rendered SIF, solver logs, SaveScalars/SaveLine data, VTU fields, results.json and case.json with tool versions, commands and SHA-256 hashes.'}
   - {name: benchmark-summary, description: 'summary.json per benchmark or model: parameters, analytic references, FEM values, relative errors, convergence tables, consistency checks, timing, evidence fragments.'}

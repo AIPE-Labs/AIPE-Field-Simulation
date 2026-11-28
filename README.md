@@ -1,6 +1,6 @@
 # AIPE — Field Simulation
 
-[![Tests](https://github.com/FulongLi/AIPE-Field-Simulation/actions/workflows/tests.yml/badge.svg)](https://github.com/FulongLi/AIPE-Field-Simulation/actions/workflows/tests.yml)
+[![Tests](https://github.com/AIPE-Labs/AIPE-Field-Simulation/actions/workflows/tests.yml/badge.svg)](https://github.com/AIPE-Labs/AIPE-Field-Simulation/actions/workflows/tests.yml)
 
 AIPE Field Simulation is the open-source finite-element workflow of **AI for Power Engineering** and the
 intended multiphysics simulation orchestrator of the AIPE ecosystem. The Python package `aipe_fieldsim`

@@ -183,6 +183,9 @@ def convergence_table(levels: Sequence[dict], quantity: str, exact: Optional[flo
         if exact is not None:
             row["exact"] = exact
             row["rel_error"] = relative_error(v, exact)
+        if rows and rows[-1]["value"] != 0:
+            # refinement sensitivity: |v_i - v_{i-1}| / |v_{i-1}| (how much the last refinement still moved the value)
+            row["rel_change_vs_previous"] = abs(v - rows[-1]["value"]) / abs(rows[-1]["value"])
         rows.append(row)
     for i in range(len(rows) - 1):
         if exact is not None:
