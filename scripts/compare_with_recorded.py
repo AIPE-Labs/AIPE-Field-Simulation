@@ -51,6 +51,9 @@ def main(argv=None) -> int:
         found += 1
         run = json.loads(summary_path.read_text(encoding="utf-8"))
         recorded = json.loads(recorded_path.read_text(encoding="utf-8"))
+        if "results" not in run or "results" not in recorded:  # benchmark summaries carry comparisons, not results
+            found -= 1
+            continue
         rows = compare(run, recorded, args.tolerance)
         failed_checks = [c["name"] for c in run.get("checks", []) if not c["passed"]]
         executed = run.get("status") == "executed"
