@@ -1,6 +1,6 @@
 """Compare freshly executed model summaries with the recorded runs in ``results/``.
 
-Usage: python scripts/compare_with_recorded.py RUNS_DIR [--tolerance 0.01] [--json OUT]
+Usage: python scripts/compare_with_recorded.py RUNS_DIR [--tolerance 0.01] [--json OUT] [--markdown OUT]
 
 For every ``RUNS_DIR/<name>/summary.json`` that has a recorded counterpart ``results/<name>/summary.json`` the
 scalar results are compared. The recorded runs were made on Windows 11 with Elmer 9.0; a fresh run on another
@@ -41,6 +41,7 @@ def main(argv=None) -> int:
     ap.add_argument("runs")
     ap.add_argument("--tolerance", type=float, default=0.01)
     ap.add_argument("--json", help="write the comparison as JSON")
+    ap.add_argument("--markdown", help="append a summary table to this file (e.g. $GITHUB_STEP_SUMMARY)")
     args = ap.parse_args(argv)
     report, ok, found = {}, True, 0
     for summary_path in sorted(Path(args.runs).glob("*/summary.json")):
@@ -71,6 +72,18 @@ def main(argv=None) -> int:
         return 1
     if args.json:
         Path(args.json).write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if args.markdown:
+        lines = ["## Models executed and compared with the recorded runs", "",
+                 "| Model run | Status | Wall time [s] | Failed checks | Largest difference from the recorded run | Elmer |",
+                 "| --- | --- | --- | --- | --- | --- |"]
+        for name, r in report.items():
+            worst = max(r["comparison"], key=lambda c: c["rel_difference"] / c["tolerance"])
+            lines.append(f"| {name} | {r['status']} | {(r['timing'] or {}).get('total_s')} | {', '.join(r['failed_checks']) or 'none'} | "
+                         f"{worst['rel_difference']:.1e} in {worst['quantity']} (limit {worst['tolerance']:.0e}) | "
+                         f"{r['tools'].get('elmersolver')} (recorded: {r['recorded_tools'].get('elmersolver')}) |")
+        with open(args.markdown, "a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+    print("timing " + json.dumps({name: (r["timing"] or {}).get("total_s") for name, r in report.items()}))
     return 0 if ok else 1
 
 

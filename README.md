@@ -8,7 +8,7 @@ drives Gmsh (meshing), ElmerGrid (mesh conversion) and ElmerSolver (finite eleme
 magnetostatic and eddy-current problems of power-electronics design. Every solve is recorded as an auditable
 case directory with tool versions, commands, SHA-256 hashes and AIPE-Core style evidence. Within AIPE it is
 the solver-backed check on analytical estimates; results are verified against closed-form solutions, not
-against measurements.
+against measurements. It needs nothing else from AIPE: the two models below run from this repository alone.
 
 ## Features
 
@@ -20,8 +20,10 @@ against measurements.
   consistency check
 - Four analytically verifiable benchmarks (conduction slab, coaxial magnetostatics, 100 kHz skin effect,
   3-D fin) with mesh-convergence studies
-- Two DAB-relevant parametric models: a 2-D E-core transformer window and a 3-D finned heat sink with two
-  TO-247 sources
+- Two parametric models: a 2-D E-core transformer window (leakage and magnetising inductance) and a 3-D finned
+  heat sink with any number of devices in a row, each checked against an analytical limit and by mesh refinement
+- JSON in, JSON out on the command line, with `aipe-fieldsim describe` listing every parameter, unit and result
+  key ([agent interface](docs/agent-interface.md))
 - STEP import from AIPE-CAD-Agent: bodies are mapped by CAD product name and checked against the CAD metadata
 - Every quantity in SI with units, provenance fields and `review_status: unreviewed`
 
@@ -37,18 +39,52 @@ python -m pip install -e ".[mesh,plots,dev]"
 aipe-fieldsim doctor --qualify runs/qualify   # locate the tools and run known-answer Gmsh and Elmer cases
 ```
 
-## Usage
+On Ubuntu 22.04 or 24.04 the complete installation is (this is what CI does on a clean machine):
 
 ```sh
-aipe-fieldsim benchmark all --out runs/benchmarks        # four benchmarks, three refinement levels each
-aipe-fieldsim heatsink --h 25 --out runs/heatsink_h25    # 3-D heat sink, natural-convection film coefficient
-aipe-fieldsim transformer --out runs/transformer         # 2-D transformer window, leakage/magnetising, 100 kHz
+sudo apt-get install -y libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1   # needed by the Gmsh wheel
+sudo add-apt-repository -y ppa:elmer-csc-ubuntu/elmer-csc-ppa
+sudo apt-get update && sudo apt-get install -y elmerfem-csc                          # ElmerSolver, ElmerGrid
+```
+
+## Usage
+
+### A transformer window on its own
+
+```sh
+aipe-fieldsim describe transformer                       # every parameter with default and unit, as JSON
+aipe-fieldsim transformer --out runs/transformer         # default E-core, 21:10 turns, 20 A peak, 100 kHz
+aipe-fieldsim transformer --no-harmonic --levels 2 --out runs/my-window \
+    --param N1=18 --param N2=9 --param I1_A=14.3 --param window_width_m=0.0121 --param window_height_m=0.0444
+```
+
+Prints one JSON object with the leakage inductance (FEM and 1-D estimate), the magnetising inductance, the
+peak window flux density and the checks; `runs/my-window/summary.json` is the full record. The default run
+takes about 100 s on a GitHub-hosted runner (three mesh levels plus four 100 kHz solves); with `--no-harmonic`
+about 12 s.
+
+### A heat sink on its own
+
+```sh
+aipe-fieldsim describe heatsink
+aipe-fieldsim heatsink --h 25 --out runs/heatsink_h25    # two 20 W devices, natural-convection film coefficient
+aipe-fieldsim heatsink --h 60 --out runs/my-sink --param fin_count=12 --param fin_height_m=0.04 \
+    --param device_count=3 --param footprint_offset_m=0.015 --param 'device_powers_W=[18, 25, 18]'
+```
+
+Prints the hotspot and per-device temperatures, the thermal resistances, the analytic bounds they are checked
+against and the energy balance. The film coefficient is your input; this package does not compute it.
+
+### Everything else
+
+```sh
+aipe-fieldsim benchmark all --out runs/benchmarks        # four analytic benchmarks, three refinement levels each
 pytest                                                   # unit tests; solver tests skip cleanly without Gmsh/Elmer
 ```
 
-Each run writes `case.json`, `results.json` and `summary.json` (parameters, analytic references, FEM values,
-relative errors, convergence tables). `runs/` is git-ignored; curated copies of the executed runs live in
-`results/`.
+Parameters can also come from a JSON file (`--params-file`). The exit code is 0 only when the model executed
+and every check passed. `runs/` is git-ignored; `results/` holds the recorded runs of October 2026 (Windows 11,
+Elmer 9.0), which CI re-executes and compares on every push.
 
 ## Example
 
@@ -72,10 +108,10 @@ that produced them.
 
 ## Project Information
 
-- Version: 0.1.0 (`pyproject.toml`, package `aipe-fieldsim`)
+- Version: 0.2.0 (`pyproject.toml`, package `aipe-fieldsim`); see the [changelog](CHANGELOG.md)
 - Status: Prototype (`aipe.yaml`: `experimental` / `prototype`; package classifier
-  `Development Status :: 3 - Alpha`). CI runs the unit tests on Python 3.10-3.12 and executes the solver
-  tests and the example with Gmsh 4.15.2 and Elmer 26.2 on Ubuntu 24.04.
+  `Development Status :: 3 - Alpha`). CI runs the unit tests on Python 3.10-3.13 and executes the solver
+  tests, both models at their defaults and both examples with Gmsh 4.15.2 and Elmer 26.2 on Ubuntu 24.04.
 - Developer: Fulong Li
 - Organisation: Spirit Connect / AIPE Labs
 - License: MIT ([LICENSE](LICENSE)) for the code in this repository. Gmsh (GPL-2.0-or-later) and Elmer FEM
@@ -87,8 +123,9 @@ that produced them.
 
 - [Installation, external tools, tests and CI](docs/development.md)
 - [Architecture](docs/architecture.md): simulation stages, AIPE integration points, tool discovery, case directory
-- [Benchmarks and verification](docs/validation.md) · [complete tables](results/benchmarks.md)
-- [DAB-relevant models](docs/models.md): transformer window and heat sink
+- [Benchmarks and verification](docs/validation.md), including what each model is checked against · [complete tables](results/benchmarks.md)
+- [Models](docs/models.md): transformer window and heat sink · [driving them from a script or an agent](docs/agent-interface.md)
+- [From a few kilowatts to over a hundred](docs/scaling.md): which assumptions hold at 3 kW and at 100 kW
 - Examples: [heat sink with two TO-247 devices](examples/heatsink_to247/README.md) · [10 kW DAB heat sink from AIPE-CAD-Agent](examples/dab_10kw_heatsink/README.md)
 - [Limitations](docs/limitations.md) · [OpenFOAM job specification](docs/jobs/openfoam-heatsink-cfd-job.md)
 - [Capability manifest](aipe.yaml), Registry id `aipe.field-simulation`
