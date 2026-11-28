@@ -3,7 +3,7 @@
 ## Python package
 
 ```bash
-git clone https://github.com/FulongLi/AIPE-Field-Simulation
+git clone https://github.com/AIPE-Labs/AIPE-Field-Simulation
 cd AIPE-Field-Simulation
 python -m pip install -e ".[mesh,plots,dev]"   # numpy required; gmsh, matplotlib, pytest/pyyaml/jsonschema optional
 aipe-fieldsim doctor                            # locate tools, print versions

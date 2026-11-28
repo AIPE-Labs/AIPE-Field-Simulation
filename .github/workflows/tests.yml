@@ -60,6 +60,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y elmerfem-csc
           which ElmerSolver ElmerGrid
+          # The PPA is a rolling nightly build: record exactly which one this run used.
+          dpkg-query -W -f='elmerfem-csc ${Version}\n' elmerfem-csc | tee elmer-package-version.txt
       - name: Install the package with the Gmsh SDK
         run: |
           python -m pip install --upgrade pip
@@ -77,6 +79,28 @@ jobs:
           print(f"solver tests: {tests} collected, {skipped} skipped")
           assert tests > 0 and skipped == 0, "solver tests must execute when Elmer is installed"
           EOF
+      - name: The two models AIPE-Workflows calls, at their defaults through the CLI (all mesh levels, 100 kHz solves)
+        run: |
+          mkdir -p runs/models
+          time aipe-fieldsim transformer --out runs/models/transformer > runs/models/transformer.stdout.json
+          time aipe-fieldsim transformer --interleave --no-harmonic --out runs/models/transformer_interleaved > runs/models/transformer_interleaved.stdout.json
+          time aipe-fieldsim heatsink --h 25 --out runs/models/heatsink_h25 > runs/models/heatsink_h25.stdout.json
+          time aipe-fieldsim heatsink --h 80 --out runs/models/heatsink_h80 > runs/models/heatsink_h80.stdout.json
+      - name: Compare the executed models with the recorded runs in results/ (1 %; fails on a difference or a failed check)
+        run: python scripts/compare_with_recorded.py runs/models --json runs/models/comparison-with-recorded.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: model-runs
+          path: |
+            runs/models/*.json
+            runs/models/*/summary.json
+            runs/models/*/*.png
+            runs/models/*/*/case.json
+            runs/models/*/*/case.sif
+            runs/models/*/*/elmersolver.log
+            elmer-package-version.txt
+          if-no-files-found: ignore
       - name: Heat-sink example end to end (inputs -> Gmsh -> Elmer -> checks -> figures, exits non-zero on a failed check)
         run: python examples/heatsink_to247/run_example.py --out runs/example-heatsink --curate runs/example-heatsink-results
       - name: 10 kW DAB heat sink from the AIPE-CAD-Agent STEP model (CAD -> Gmsh -> Elmer -> electrothermal T_j -> figures)
