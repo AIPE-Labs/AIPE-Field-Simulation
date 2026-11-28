@@ -20,7 +20,8 @@ import numpy as np
 
 from ..elmer import ElmerCase
 from ..evidence import assumption_evidence, simulation_evidence
-from ..geometry import finned_heatsink
+from ..analytic import plate_fin_heatsink_resistance
+from ..geometry import finned_heatsink, finned_heatsink_areas
 from ..hashing import artifact_record
 from ..materials import get_material
 from ..meshing import generate, gmsh_session, set_mesh_size, write_msh2
@@ -35,13 +36,18 @@ HEATSINK_DEFAULTS = {
     "base_length_m": 100.0e-3, "base_width_m": 60.0e-3, "base_thickness_m": 6.0e-3,
     "fin_count": 8, "fin_thickness_m": 2.0e-3, "fin_height_m": 25.0e-3,
     "footprint_length_m": 16.0e-3, "footprint_width_m": 21.0e-3, "footprint_offset_m": 20.0e-3,
-    "device_power_W": 20.0, "h_W_per_m2_K": 25.0, "T_ambient_K": 300.0, "bottom_convective": False,
+    "device_count": 2, "device_power_W": 20.0, "device_powers_W": None, "h_W_per_m2_K": 25.0, "T_ambient_K": 300.0, "bottom_convective": False,
     "k_W_per_m_K": _ALUMINIUM.thermal_conductivity_W_per_m_K, "density_kg_per_m3": _ALUMINIUM.density_kg_per_m3,
     "heat_capacity_J_per_kg_K": _ALUMINIUM.heat_capacity_J_per_kg_K,
-    "h_levels_m": [3.0e-3, 2.0e-3, 1.4e-3],
+    # maximum element size per mesh level; None = 1.5, 1.0 and 0.7 fin thicknesses (3, 2 and 1.4 mm for 2 mm fins),
+    # or the same fractions of half the base thickness for a plate without fins
+    "h_levels_m": None,
 }
-# SaveScalars mask keyword per boundary condition
-_MASKS = {"footprint_1": "Fp1 Side", "footprint_2": "Fp2 Side", "convective": "Conv Side"}
+
+
+def _masks(n_dev: int) -> dict:
+    """SaveScalars mask keyword per boundary condition."""
+    return {**{f"footprint_{i}": f"Fp{i} Side" for i in range(1, n_dev + 1)}, "convective": "Conv Side"}
 
 
 class HeatSinkModel(Model):
@@ -51,20 +57,43 @@ class HeatSinkModel(Model):
                    "convective film coefficient on the exposed faces; Elmer HeatSolve on Gmsh tetrahedra with a mesh-refinement study "
                    "and an energy-conservation check.")
 
+    # result keys of summary.json and their units
+    RESULT_UNITS = {
+        "T_max_K": "K", "T_rise_hotspot_K": "K", "T_footprint_1_mean_K": "K", "T_footprint_2_mean_K": "K",
+        "R_th_hotspot_K_per_W": "K/W", "R_th_footprint_mean_K_per_W": "K/W", "Q_convective_W": "W",
+        "convective_area_m2": "m^2", "h_W_per_m2_K": "W/m^2/K", "R_th_isothermal_limit_K_per_W": "K/W",
+        "R_th_fin_theory_K_per_W": "K/W", "R_th_footprint_vs_fin_theory_ratio": "1",
+    }
+
     def default_params(self) -> dict:
         return dict(HEATSINK_DEFAULTS)
+
+    def resolve_params(self) -> None:
+        p = self.params
+        if p["h_levels_m"] is None:
+            ref = p["fin_thickness_m"] if int(p["fin_count"]) > 0 else p["base_thickness_m"] / 2
+            p["h_levels_m"] = [round(f * ref, 12) for f in (1.5, 1.0, 0.7)]
+
+    def device_powers(self) -> list[float]:
+        """Loss of each device [W]: ``device_powers_W`` when given (one value per device), else ``device_power_W`` each."""
+        p = self.params
+        n = int(p["device_count"])
+        if p["device_powers_W"] is None:
+            return [float(p["device_power_W"])] * n
+        powers = [float(v) for v in p["device_powers_W"]]
+        if len(powers) != n:
+            raise ValueError(f"device_powers_W has {len(powers)} values for device_count = {n}")
+        return powers
 
     def problem(self) -> SteadyHeatConduction:
         """Materials, sources and boundary conditions, by physical-group name (solver independent)."""
         p = self.params
         material = _ALUMINIUM.with_(thermal_conductivity_W_per_m_K=p["k_W_per_m_K"], density_kg_per_m3=p["density_kg_per_m3"],
                                     heat_capacity_J_per_kg_K=p["heat_capacity_J_per_kg_K"])
-        q_dev = p["device_power_W"]
         fp_area = p["footprint_length_m"] * p["footprint_width_m"]
-        flux = q_dev / fp_area
-        bcs = [
-            HeatFlux("footprint_1", ("footprint_1",), flux, note=f"{q_dev} W over {fp_area*1e6:.0f} mm^2"),
-            HeatFlux("footprint_2", ("footprint_2",), flux),
+        bcs = [HeatFlux(f"footprint_{i}", (f"footprint_{i}",), q / fp_area, note=f"{q:g} W over {fp_area*1e6:.0f} mm^2")
+               for i, q in enumerate(self.device_powers(), start=1)]
+        bcs += [
             Convection("convective", ("convective", "bottom") if p["bottom_convective"] else ("convective",),
                        p["h_W_per_m2_K"], p["T_ambient_K"]),
         ]
@@ -84,15 +113,18 @@ class HeatSinkModel(Model):
     def run(self, levels=(0, 1), progress: Optional[Callable[[str], None]] = None) -> dict:
         p = self.params
         t0 = time.perf_counter()
-        hc, t_amb, q_dev = p["h_W_per_m2_K"], p["T_ambient_K"], p["device_power_W"]
+        hc, t_amb = p["h_W_per_m2_K"], p["T_ambient_K"]
+        powers = self.device_powers()
+        n_dev = len(powers)
+        devices = range(1, n_dev + 1)
         fp_area = p["footprint_length_m"] * p["footprint_width_m"]
-        flux = q_dev / fp_area
-        q_total = 2 * q_dev
+        q_total = sum(powers)
+        power_text = (f"{n_dev} x {powers[0]:g} W" if len(set(powers)) == 1 else " + ".join(f"{q:g}" for q in powers) + " W")
         problem = self.problem()
         tool_attr = self.tools.attributions()
         evidence = [assumption_evidence(f"assumption.{self.name}.parameters",
                                         f"Heat sink geometry, h = {hc} W/m^2/K film coefficient (supplied value, not a CFD result), "
-                                        f"T_ambient = {t_amb} K, two {q_dev} W TO-247 footprints.", self.started_at)]
+                                        f"T_ambient = {t_amb} K, {power_text} on device footprints of {p['footprint_length_m']*1e3:g} mm x {p['footprint_width_m']*1e3:g} mm.", self.started_at)]
         rows = []
         timing = {}
         last = None
@@ -111,15 +143,14 @@ class HeatSinkModel(Model):
             sif.add(simulation("Cartesian 3D"))
             sif.add(Section("Equation", 1, **{"Active Solvers": [1, 2, 3]}))
             sif.add(heat_solver(1, linear_system="iterative"))
-            sif.add(save_scalars(2, "scalars.dat", [
-                ("Temperature", "max"), ("Temperature", "min"),
-                ("Temperature", "boundary int", "Fp1 Side"), ("Temperature", "area", "Fp1 Side"),
-                ("Temperature", "boundary int", "Fp2 Side"), ("Temperature", "area", "Fp2 Side"),
-                ("Temperature", "boundary int", "Conv Side"), ("Temperature", "area", "Conv Side"),
-                ("Temperature", "boundary max", "Fp1 Side"), ("Temperature", "boundary max", "Fp2 Side"),
-            ]))
+            items = [("Temperature", "max"), ("Temperature", "min")]
+            for i in devices:
+                items += [("Temperature", "boundary int", f"Fp{i} Side"), ("Temperature", "area", f"Fp{i} Side")]
+            items += [("Temperature", "boundary int", "Conv Side"), ("Temperature", "area", "Conv Side")]
+            items += [("Temperature", "boundary max", f"Fp{i} Side") for i in devices]
+            sif.add(save_scalars(2, "scalars.dat", items))
             sif.add(result_output(3, "heatsink"))
-            for section in heat_conduction_sections(problem, case.names["bodies"], bids, masks=_MASKS):
+            for section in heat_conduction_sections(problem, case.names["bodies"], bids, masks=_masks(n_dev)):
                 sif.add(section)
             case.write_sif(sif)
             case.run()
@@ -127,14 +158,11 @@ class HeatSinkModel(Model):
             from ..benchmarks.base import scalar
 
             t_max = scalar(sc, "max", "temperature")
-            conv_int = scalar(sc, "boundary int", "temperature", "Conv Side", 3)
-            conv_area = scalar(sc, "area", "temperature", "Conv Side", 3)
-            fp1_int = scalar(sc, "boundary int", "temperature", "Fp1 Side", 1)
-            fp1_area = scalar(sc, "area", "temperature", "Fp1 Side", 1)
-            fp2_int = scalar(sc, "boundary int", "temperature", "Fp2 Side", 2)
-            fp2_area = scalar(sc, "area", "temperature", "Fp2 Side", 2)
-            fp1_max = scalar(sc, "boundary max", "temperature", "Fp1 Side", 1)
-            fp2_max = scalar(sc, "boundary max", "temperature", "Fp2 Side", 2)
+            conv_int = scalar(sc, "boundary int", "temperature", "Conv Side", n_dev + 1)
+            conv_area = scalar(sc, "area", "temperature", "Conv Side", n_dev + 1)
+            fp_area_fem = [scalar(sc, "area", "temperature", f"Fp{i} Side", i) for i in devices]
+            fp_mean = [scalar(sc, "boundary int", "temperature", f"Fp{i} Side", i) / a for i, a in zip(devices, fp_area_fem)]
+            fp_max = [scalar(sc, "boundary max", "temperature", f"Fp{i} Side", i) for i in devices]
             q_conv = hc * (conv_int - t_amb * conv_area)
             mesh = case.vtu()
             T = mesh.point_data["temperature"]
@@ -143,23 +171,25 @@ class HeatSinkModel(Model):
             hot = int(np.argmax(T))
             values = {
                 "T_max_K": t_max, "hotspot_xyz_m": mesh.points[hot].tolist(),
-                "T_footprint_1_mean_K": fp1_int / fp1_area, "T_footprint_2_mean_K": fp2_int / fp2_area,
-                "T_footprint_1_max_K": fp1_max, "T_footprint_2_max_K": fp2_max,
+                **{f"T_footprint_{i}_mean_K": fp_mean[i - 1] for i in devices},
+                **{f"T_footprint_{i}_max_K": fp_max[i - 1] for i in devices},
                 "Q_convective_W": q_conv, "Q_convective_vtu_W": q_conv_vtu, "Q_input_W": q_total,
                 "energy_balance_residual_rel": abs(q_conv - q_total) / q_total,
-                "convective_area_m2": conv_area, "footprint_area_m2": fp1_area,
+                "convective_area_m2": conv_area, "footprint_area_m2": fp_area_fem[0],
+                "footprint_areas_m2": fp_area_fem, "device_powers_W": powers,
                 "R_th_hotspot_K_per_W": (t_max - t_amb) / q_total,
-                "R_th_footprint_mean_K_per_W": (0.5 * (fp1_int / fp1_area + fp2_int / fp2_area) - t_amb) / q_total,
+                "R_th_footprint_mean_K_per_W": (sum(fp_mean) / n_dev - t_amb) / q_total,
             }
             case.finalize({"fem": values, "mesh": case.mesh_info},
-                          inputs={**self.params, "heat_flux_W_per_m2": flux, "problem": problem.describe()},
+                          inputs={**self.params, "heat_flux_W_per_m2": [q / fp_area for q in powers], "problem": problem.describe()},
                           description=self.description)
             if progress:
                 progress(f"level {lvl}: T_max = {t_max:.3f} K, convective heat out = {q_conv:.6f} W "
                          f"(input {q_total:g} W), solver {case.solver_time.get('real_s', float('nan')):.2f} s")
             if self.plots:
-                bottom_mask = mesh.boundary_mask(bids["bottom"], case.boundary_offset) | mesh.boundary_mask(bids["footprint_1"], case.boundary_offset) | \
-                    mesh.boundary_mask(bids["footprint_2"], case.boundary_offset)
+                bottom_mask = mesh.boundary_mask(bids["bottom"], case.boundary_offset)
+                for i in devices:
+                    bottom_mask = bottom_mask | mesh.boundary_mask(bids[f"footprint_{i}"], case.boundary_offset)
                 boundary_tri_plot(mesh, bottom_mask, T, case.case_dir / "base_bottom_temperature.png",
                                   f"Base bottom temperature, h={hc:g} W/m2K, level {lvl}", "T [K]")
             timing[f"level{lvl}_s"] = round(time.perf_counter() - t_l, 3)
@@ -173,28 +203,43 @@ class HeatSinkModel(Model):
         conv = convergence_table(rows, "T_max_K")
         checks = [
             self.check("energy_conservation", last["energy_balance_residual_rel"], 1e-6,
-                       "|h*(int T dA - T_amb A) - 40 W| / 40 W on the finest mesh (Robin integral from SaveScalars)"),
+                       f"|h*(int T dA - T_amb A) - {q_total:g} W| / {q_total:g} W on the finest mesh (Robin integral from SaveScalars)"),
             self.check("vtu_vs_savescalars_convective_heat", self.rel(last["Q_convective_vtu_W"], last["Q_convective_W"]), 1e-6,
                        "independent numpy boundary integral from the VTU vs SaveScalars"),
-            self.check("footprint_area", self.rel(last["footprint_area_m2"], fp_area), 1e-9, "imprinted footprint area vs 16 mm x 21 mm"),
+            self.check("footprint_area", max(self.rel(a, fp_area) for a in last["footprint_areas_m2"]), 1e-9, f"imprinted footprint area vs {p['footprint_length_m']*1e3:g} mm x {p['footprint_width_m']*1e3:g} mm"),
         ]
         if len(rows) >= 2:
             checks.append(self.check("T_max_mesh_sensitivity", abs(rows[-1]["T_max_K"] - rows[-2]["T_max_K"]) / (rows[-1]["T_max_K"] - t_amb), 2e-2,
                                      "relative change of the hotspot temperature rise between the two finest meshes"))
+        ref = plate_fin_heatsink_resistance(finned_heatsink_areas(p), hc, p["k_W_per_m_K"], p["fin_thickness_m"], p["fin_height_m"],
+                                            p["base_width_m"], bottom_convective=p["bottom_convective"])
+        r_bound = 1.0 / (hc * last["convective_area_m2"])
+        checks.append(self.check("hotspot_above_isothermal_limit", max(0.0, r_bound - last["R_th_hotspot_K_per_W"]) / r_bound, 1e-9,
+                                 "R_th(hotspot) >= 1/(h A): rigorous lower bound (uniform-temperature sink) with the meshed convective area"))
+        checks.append(self.check("convective_area_vs_closed_form", self.rel(last["convective_area_m2"], ref["convective_area_m2"]), 1e-9,
+                                 "meshed convective area vs the closed-form plate-fin area"))
         results = {
             "T_max_K": self.result(last["T_max_K"], "K", "hotspot (finest mesh)"),
             "T_rise_hotspot_K": self.result(last["T_max_K"] - t_amb, "K", "above ambient"),
-            "T_footprint_1_mean_K": self.result(last["T_footprint_1_mean_K"], "K", "area-mean over the TO-247 footprint"),
-            "T_footprint_2_mean_K": self.result(last["T_footprint_2_mean_K"], "K", ""),
-            "R_th_hotspot_K_per_W": self.result(last["R_th_hotspot_K_per_W"], "K/W", "(T_max - T_amb)/40 W"),
-            "R_th_footprint_mean_K_per_W": self.result(last["R_th_footprint_mean_K_per_W"], "K/W", "(mean footprint T - T_amb)/40 W"),
-            "Q_convective_W": self.result(last["Q_convective_W"], "W", "must equal the 40 W input"),
+            **{f"T_footprint_{i}_mean_K": self.result(last[f"T_footprint_{i}_mean_K"], "K",
+                                                      f"area-mean over device footprint {i} ({powers[i - 1]:g} W)") for i in devices},
+            "R_th_hotspot_K_per_W": self.result(last["R_th_hotspot_K_per_W"], "K/W", f"(T_max - T_amb)/{q_total:g} W"),
+            "R_th_footprint_mean_K_per_W": self.result(last["R_th_footprint_mean_K_per_W"], "K/W", f"(mean footprint T - T_amb)/{q_total:g} W"),
+            "Q_convective_W": self.result(last["Q_convective_W"], "W", f"must equal the {q_total:g} W input"),
             "convective_area_m2": self.result(last["convective_area_m2"], "m^2", ""),
             "h_W_per_m2_K": self.result(hc, "W/m^2/K", "supplied film coefficient (no CFD)"),
+            "R_th_isothermal_limit_K_per_W": self.result(ref["R_th_isothermal_limit_K_per_W"], "K/W",
+                                                         "analytic 1/(h A), k -> infinity; lower bound of the hotspot resistance"),
+            "R_th_fin_theory_K_per_W": self.result(ref["R_th_fin_theory_K_per_W"], "K/W",
+                                                   f"analytic 1-D fin theory with an isothermal base (fin efficiency {ref['fin_efficiency']:.4f}); "
+                                                   "no heat spreading from the footprints"),
+            "R_th_footprint_vs_fin_theory_ratio": self.result(last["R_th_footprint_mean_K_per_W"] / ref["R_th_fin_theory_K_per_W"], "1",
+                                                              "FEM mean-footprint resistance / fin theory; the excess is the spreading "
+                                                              "resistance the 1-D estimate omits"),
         }
         limitations = [
-            "The film coefficient h is a supplied uniform value (25 natural / 80 forced as typical inputs); no CFD or radiation is modelled.",
-            "Heat enters as a uniform flux over the TO-247 footprint (no package, TIM or spreading inside the device).",
+            "The film coefficient h is a supplied uniform value (25 natural / 80 forced air as typical inputs); no CFD or radiation is modelled.",
+            "Heat enters as a uniform flux over each device footprint (no package, TIM or spreading inside the device).",
             "Uncovered base bottom treated as adiabatic unless bottom_convective is true.",
             "Linear, temperature-independent aluminium conductivity; no contact resistances.",
         ]
