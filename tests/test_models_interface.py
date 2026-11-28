@@ -107,3 +107,66 @@ def test_window_mesh_classifies_every_region(tmp_path, params):
     blocks = 6 if model.params["interleaved"] else 4
     assert len(stats["physical"]) == 2 + blocks and stats["elements"] > 500
     assert {"core", "air", "pri0_r", "pri0_l", "sec0_r", "sec0_l"} <= set(stats["physical"])
+
+
+def test_mesh_sizes_follow_the_geometry_unless_given(tmp_path):
+    from aipe_fieldsim.models.heatsink import HeatSinkModel
+
+    tw = TransformerWindowModel(tmp_path, tools=_NoTools())
+    assert (tw.params["h0_window_m"], tw.params["h0_core_m"]) == (1.0e-3, 2.0e-3)  # the values of the recorded runs
+    small = TransformerWindowModel(tmp_path, params={"primary_width_m": 2e-3, "secondary_width_m": 3e-3}, tools=_NoTools())
+    assert small.params["h0_window_m"] == pytest.approx(0.4e-3) and small.params["h0_core_m"] == pytest.approx(0.8e-3)
+    given = TransformerWindowModel(tmp_path, params={"h0_window_m": 2e-3}, tools=_NoTools())
+    assert (given.params["h0_window_m"], given.params["h0_core_m"]) == (2e-3, 4e-3)
+    hs = HeatSinkModel(tmp_path, tools=_NoTools())
+    assert hs.params["h_levels_m"] == [3.0e-3, 2.0e-3, 1.4e-3]  # the values of the recorded runs
+    assert HeatSinkModel(tmp_path, params={"fin_thickness_m": 1e-3}, tools=_NoTools()).params["h_levels_m"] == [1.5e-3, 1.0e-3, 0.7e-3]
+    assert HeatSinkModel(tmp_path, params={"fin_count": 0}, tools=_NoTools()).params["h_levels_m"][1] == pytest.approx(3.0e-3)
+
+
+def test_device_powers_and_footprint_positions(tmp_path):
+    from aipe_fieldsim.geometry import footprint_centres
+    from aipe_fieldsim.models.heatsink import HeatSinkModel
+
+    assert footprint_centres(HEATSINK_DEFAULTS) == pytest.approx([30e-3, 70e-3])  # unchanged two-device layout
+    three = {**HEATSINK_DEFAULTS, "device_count": 3, "footprint_offset_m": 15e-3}
+    assert footprint_centres(three) == pytest.approx([20e-3, 50e-3, 80e-3])
+    with pytest.raises(ValueError, match="do not fit"):
+        footprint_centres({**HEATSINK_DEFAULTS, "device_count": 4})
+    with pytest.raises(ValueError, match="overlap"):
+        footprint_centres({**HEATSINK_DEFAULTS, "footprint_offset_m": 5e-3})
+    model = HeatSinkModel(tmp_path, params={"device_count": 3, "footprint_offset_m": 15e-3, "device_powers_W": [10.0, 30.0, 20.0]}, tools=_NoTools())
+    assert model.device_powers() == [10.0, 30.0, 20.0]
+    bcs = model.problem().describe()["boundary_conditions"]
+    assert [b["name"] for b in bcs] == ["footprint_1", "footprint_2", "footprint_3", "convective", "bottom_adiabatic"]
+    assert bcs[1]["flux_W_per_m2"] == pytest.approx(30.0 / (16e-3 * 21e-3))
+    with pytest.raises(ValueError, match="device_powers_W has 2 values"):
+        HeatSinkModel(tmp_path, params={"device_count": 3, "footprint_offset_m": 15e-3, "device_powers_W": [1.0, 2.0]}, tools=_NoTools()).device_powers()
+
+
+@pytest.mark.mesh
+@pytest.mark.parametrize("overrides", [
+    {"device_count": 1},
+    {"device_count": 3, "footprint_offset_m": 15e-3},
+    {"fin_count": 0},  # plain plate
+    # a 100 kW-class sink: 300 x 200 mm base, 30 fins of 3 x 60 mm, three 62 x 106 mm module baseplates
+    {"base_length_m": 0.3, "base_width_m": 0.2, "base_thickness_m": 15e-3, "fin_count": 30, "fin_thickness_m": 3e-3, "fin_height_m": 60e-3,
+     "device_count": 3, "footprint_length_m": 62e-3, "footprint_width_m": 106e-3, "footprint_offset_m": 45e-3},
+])
+def test_heatsink_geometry_variants(overrides):
+    from aipe_fieldsim.geometry import finned_heatsink
+    from aipe_fieldsim.meshing import gmsh_session
+
+    p = {**HEATSINK_DEFAULTS, **overrides}
+    expected = finned_heatsink_areas(p)
+    with gmsh_session("heatsink-variants") as gmsh:
+        ids = finned_heatsink(gmsh, p)["boundaries"]
+
+        def mass(name):
+            return sum(gmsh.model.occ.getMass(2, e) for e in gmsh.model.getEntitiesForPhysicalGroup(2, ids[name]))
+
+        assert list(ids) == [f"footprint_{i}" for i in range(1, p["device_count"] + 1)] + ["convective", "bottom"]
+        for i in range(1, p["device_count"] + 1):
+            assert mass(f"footprint_{i}") == pytest.approx(expected["footprint_m2"], rel=1e-9)
+        assert mass("convective") == pytest.approx(expected["convective_m2"], rel=1e-9)
+        assert mass("bottom") == pytest.approx(expected["bottom_uncovered_m2"], rel=1e-9)

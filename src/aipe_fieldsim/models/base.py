@@ -27,12 +27,16 @@ class Model:
             if unknown:
                 raise KeyError(f"unknown parameters for {self.name}: {sorted(unknown)}")
             self.params.update(params)
+        self.resolve_params()
         self.tools = tools or ElmerTools.discover()
         self.plots = plots
         self.started_at = now_rfc3339()
 
     def default_params(self) -> dict:
         raise NotImplementedError
+
+    def resolve_params(self) -> None:
+        """Replace ``None`` parameters by values derived from the others (e.g. mesh sizes from the geometry)."""
 
     @staticmethod
     def result(value: float, unit: str, note: str = "") -> dict:

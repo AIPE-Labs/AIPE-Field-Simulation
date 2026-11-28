@@ -56,6 +56,7 @@ def describe() -> dict:
         return {k: {"default": v, "unit": _unit_of(k)} for k, v in defaults.items()}
 
     tw_defaults = TransformerWindowModel.default_params(TransformerWindowModel.__new__(TransformerWindowModel))
+    derived = "null = derived from the geometry: "
     common = {
         "input": "JSON object of parameter overrides via --params-file FILE and/or repeated --param key=value (JSON values, SI units)",
         "stdout": "one JSON object: model, status, parameters, results {key: {value, unit, note}}, checks [{name, value, tolerance, "
@@ -71,10 +72,21 @@ def describe() -> dict:
             "transformer": {"command": "aipe-fieldsim transformer --out OUT [--interleave] [--no-harmonic] [--levels N]",
                             "python": "aipe_fieldsim.models.TransformerWindowModel(out, params).run(harmonic=True, levels=(0, 1, 2))",
                             "title": TransformerWindowModel.title, "parameters": params_of(tw_defaults),
+                            "parameter_notes": {
+                                "h0_window_m": derived + "min(primary_width_m, secondary_width_m)/5; halved on every further mesh level",
+                                "h0_core_m": derived + "2 * h0_window_m",
+                                "I1_A": "peak primary current", "interleaved": "true = P/2 - S - P/2 instead of P - S"},
                             "results": TransformerWindowModel.RESULT_UNITS, **common},
             "heatsink": {"command": "aipe-fieldsim heatsink --out OUT [--h H] [--levels N]",
                          "python": "aipe_fieldsim.models.HeatSinkModel(out, params).run(levels=(0, 1, 2))",
                          "title": HeatSinkModel.title, "parameters": params_of(HEATSINK_DEFAULTS),
+                         "parameter_notes": {
+                             "h_levels_m": derived + "1.5, 1.0 and 0.7 fin thicknesses (list, one maximum element size per mesh level)",
+                             "device_count": "devices in a row along the base length, pitch 2 * footprint_offset_m, centred",
+                             "device_powers_W": "null = device_power_W for every device; else a list with one loss per device",
+                             "fin_count": "0 = plain plate (e.g. a cold plate represented by h_W_per_m2_K on its top face)",
+                             "h_W_per_m2_K": "supplied uniform film coefficient; not computed by this package"},
+                         "result_notes": "one T_footprint_<i>_mean_K per device; the listed keys are those of the default two devices",
                          "results": HeatSinkModel.RESULT_UNITS, **common},
         },
         "documentation": "docs/agent-interface.md",
