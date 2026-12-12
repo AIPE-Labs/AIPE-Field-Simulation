@@ -5,6 +5,11 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+# bash with -eo pipefail: a failing command on the left of a pipe fails the step
+defaults:
+  run:
+    shell: bash
+
 jobs:
   unit:
     name: unit tests (Python ${{ matrix.python-version }})

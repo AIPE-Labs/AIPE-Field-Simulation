@@ -1,7 +1,8 @@
 # Provenance
 
 These files are the unmodified `heatsink-example-results` artifact of GitHub Actions run
-[40704734500](https://github.com/FulongLi/AIPE-Field-Simulation/actions/runs/40704734500) (commit `6096bc4`,
+[40704734500](https://github.com/FulongLi/AIPE-Field-Simulation/actions/runs/40704734500) (commit `6096bc4`, which is `072d6d4` since the history rewrite of 2026-12-09, see
+[the commit map](../../../docs/history-rewrite-2026-12-commit-map.txt);
 image ubuntu24 20261023.334.3, ElmerSolver/ElmerGrid 26.2 from the ElmerCSC PPA, Gmsh 4.15.2, Python 3.11.17),
 produced by:
 

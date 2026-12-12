@@ -2,6 +2,19 @@
 
 All notable changes to this project are recorded here. Versions follow semantic versioning.
 
+## History rewrite - 2026-12-09
+
+The history of this repository was rewritten on 2026-12-09 to remove a personal file-system path from recorded
+result files (`results/benchmarks.md` and the `results/*/summary.json` files): the user-name segment of that path
+now reads `user`. Nothing else changed: code, numbers, commit subjects, authors and dates are the same, and the
+tip differs from the old tip in 17 lines of 9 files. Every commit id changed. The tag `v0.2.0` was moved to the
+equivalent rewritten commit: old `8c095c4b86af401ffaaf90324ee03cb42bc73371`, new
+`6ef9a1736a16c966231c0aeafd5836a425002394`. All old and new ids are listed in
+[docs/history-rewrite-2026-12-commit-map.txt](docs/history-rewrite-2026-12-commit-map.txt). The commit ids stored
+inside `examples/*/results/example_summary.json` are the ids the recorded CI runs executed at and are left as
+recorded; their `PROVENANCE.md` files give the new ids. Clones and forks made before that date carry the old
+history.
+
 ## 0.2.0 - 2026-11-28
 
 First release from the AIPE-Labs organisation.
