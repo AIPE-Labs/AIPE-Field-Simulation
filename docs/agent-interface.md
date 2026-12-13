@@ -8,6 +8,7 @@ The two models are available three ways; all take the same parameters and write 
 | Python | `aipe_fieldsim.models.TransformerWindowModel(out, params).run(harmonic=True, levels=(0, 1, 2))`, `aipe_fieldsim.models.HeatSinkModel(out, params).run(levels=(0, 1, 2))` |
 | Self-description | `aipe-fieldsim describe [transformer|heatsink]` prints every parameter with default and unit, the result keys with units, the exit codes and the files written, as JSON |
 
+`aipe-fieldsim self-test` checks an installation without Gmsh or Elmer and says what it did not check.
 There is no MCP server; the command line with JSON in and JSON out is the machine interface.
 
 ## Input
