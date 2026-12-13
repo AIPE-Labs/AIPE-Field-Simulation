@@ -36,7 +36,14 @@ PPA on Ubuntu 20.04-24.04. Tool versions, download channels, licences and the di
 
 ```sh
 python -m pip install -e ".[mesh,plots,dev]"
+aipe-fieldsim self-test                       # needs neither Gmsh nor Elmer: closed forms against the recorded FEM results
 aipe-fieldsim doctor --qualify runs/qualify   # locate the tools and run known-answer Gmsh and Elmer cases
+```
+
+Without a checkout, one line installs a release:
+
+```sh
+python -m pip install "aipe-fieldsim[mesh,plots] @ git+https://github.com/AIPE-Labs/AIPE-Field-Simulation@v0.3.0"
 ```
 
 On Ubuntu 22.04 or 24.04 the complete installation is (this is what CI does on a clean machine):
@@ -108,7 +115,7 @@ that produced them.
 
 ## Project Information
 
-- Version: 0.2.0 (`pyproject.toml`, package `aipe-fieldsim`); see the [changelog](CHANGELOG.md)
+- Version: 0.3.0 (`pyproject.toml`, package `aipe-fieldsim`); see the [changelog](CHANGELOG.md)
 - Status: Prototype (`aipe.yaml`: `experimental` / `prototype`; package classifier
   `Development Status :: 3 - Alpha`). CI runs the unit tests on Python 3.10-3.13 and executes the solver
   tests, both models at their defaults and both examples with Gmsh 4.15.2 and Elmer 26.2 on Ubuntu 24.04.

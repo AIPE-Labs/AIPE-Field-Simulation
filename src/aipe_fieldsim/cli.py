@@ -185,6 +185,12 @@ def cmd_heatsink(args) -> int:
     return 0 if summary.get("status") == "executed" and summary.get("all_checks_passed", True) else 1
 
 
+def cmd_self_test(args) -> int:
+    from .selftest import run_self_test
+
+    return 0 if run_self_test() == 0 else 1
+
+
 def cmd_report(args) -> int:
     from .report import write_results
 
@@ -234,6 +240,10 @@ def build_parser() -> argparse.ArgumentParser:
     ds = sub.add_parser("describe", help="print the models' parameters (defaults, units), result keys and output files as JSON")
     ds.add_argument("model", nargs="?", choices=["transformer", "heatsink"])
     ds.set_defaults(func=cmd_describe)
+
+    st = sub.add_parser("self-test", help="check the installation without Gmsh or Elmer: closed-form solutions against the recorded "
+                        "FEM results shipped with the package; writes nothing into the current directory")
+    st.set_defaults(func=cmd_self_test)
 
     r = sub.add_parser("report", help="collect summary.json files into results/benchmarks.md")
     r.add_argument("--runs", default="runs")

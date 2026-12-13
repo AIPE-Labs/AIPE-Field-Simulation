@@ -2,6 +2,29 @@
 
 All notable changes to this project are recorded here. Versions follow semantic versioning.
 
+## 0.3.0 - 2026-12-13
+
+### Added
+- `aipe-fieldsim self-test`: checks an installation without Gmsh or Elmer. It verifies the checksums of the
+  recorded runs now shipped inside the package (`aipe_fieldsim.recorded`, byte-identical copies of
+  `results/*/summary.json`), recomputes the closed-form solutions and compares them with the recorded
+  finite-element values, and states that no solve was executed. With Gmsh and Elmer present it also runs the two
+  known-answer cases in a temporary directory. It writes nothing into the current directory and exits non-zero on a
+  difference.
+- `aipe.yaml` declares how to start (`quickstart`: install line, requirements, self-test, first command) and three
+  `tasks`, for the AIPE-Registry task index.
+- CI: the manifest is validated with AIPE-Registry v0.3.4, alone and together with AIPE-Core's manifest; a job
+  builds the wheel, installs it into a clean environment and runs the declared self-test and first command from an
+  empty directory without Elmer.
+- `.github/workflows/release.yml`: after the tests succeed for a push to `main`, a version that has a changelog
+  section and no tag yet is tagged (`v<version>`) and released with that section as notes. It never moves or
+  deletes a tag. Releases no longer need hand work.
+
+### Found while writing the self-test
+- The FEM footprint resistance of the default heat sink exceeds 1-D fin theory by 0.068 K/W at h = 25 and by
+  0.067 K/W at h = 80 W/m²K: the heat-spreading resistance of the base is independent of the film coefficient,
+  so the *ratio* to fin theory grows with h (1.05 and 1.16). `docs/validation.md` says so now.
+
 ## History rewrite - 2026-12-09
 
 The history of this repository was rewritten on 2026-12-09 to remove a personal file-system path from recorded

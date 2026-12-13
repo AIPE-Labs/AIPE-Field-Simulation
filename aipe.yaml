@@ -20,6 +20,30 @@ outputs:
 dependencies:
   - {id: aipe.core, version: 0.1.x, optional: true}
 compatibility: {core: 0.1.x, engineering_state: 0.1.x, integration: mapped}
+quickstart:
+  # brings the Gmsh python module and matplotlib; Elmer cannot be installed by pip
+  install: 'python -m pip install "aipe-fieldsim[mesh,plots] @ git+https://github.com/AIPE-Labs/AIPE-Field-Simulation@v0.3.0"'
+  requires:
+    - python>=3.10
+    - git (the package is installed from its release tag, not from PyPI)
+    - Elmer FEM (ElmerSolver and ElmerGrid on PATH), for every finite-element solve - benchmark, transformer, heatsink, doctor --qualify; not for self-test and describe
+    - on Linux the OpenGL/X11 client libraries of the Gmsh wheel (libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1), for meshing; not for self-test and describe
+  # passes without Gmsh and Elmer: recomputes the closed-form solutions and compares them with the recorded FEM results shipped
+  # in the package; states that no solve was executed. With both tools present it also runs two known-answer cases.
+  self_test: aipe-fieldsim self-test
+  # needs no tool: every model parameter with default and unit, result keys, exit codes, as JSON
+  first_command: aipe-fieldsim describe
+  entry_points:
+    - {kind: documentation, url: 'https://github.com/AIPE-Labs/AIPE-Field-Simulation/blob/v0.3.0/docs/agent-interface.md'}
+tasks:
+  - task: Compute the leakage and magnetising inductance of a transformer winding window by 2-D finite elements
+    capability: fem-magnetostatics-2d
+    next: [aipe.cad-agent, aipe.workflows]
+  - task: Compute the hot-spot temperature and thermal resistance of a plate-fin heat sink by 3-D conduction finite elements
+    capability: fem-thermal-conduction
+    next: [aipe.cad-agent, aipe.workflows]
+  - task: Check a Gmsh and Elmer installation against analytic benchmarks with mesh-convergence studies
+    capability: analytic-benchmark-verification
 tools:
   - id: gmsh
     name: Gmsh
@@ -70,6 +94,7 @@ validation:
     - tests/test_manifest.py
     - tests/test_physics_and_geometry.py
     - tests/test_models_interface.py
+    - tests/test_selftest.py
     - scripts/compare_with_recorded.py
     - docs/validation.md
     - .github/workflows/tests.yml
@@ -96,7 +121,7 @@ documentation:
   - LICENSE
 extensions:
   aipe.field-simulation:
-    package: aipe-fieldsim 0.2.0
+    package: aipe-fieldsim 0.3.0
     python_package: aipe_fieldsim
     cli: aipe-fieldsim
     python: '>=3.10'

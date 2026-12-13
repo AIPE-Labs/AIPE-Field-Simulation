@@ -1,0 +1,10 @@
+{
+  "coax_magnetostatic.json": "9867b925fb861df6c3aac0730eb18c89f045904931866c807a4705a5760a7965",
+  "fin_3d_conduction.json": "b0f961c46e1f13844bf34577fc3a59a78306a6c4628e44eb64f6ca0b3c8a3504",
+  "heatsink_h25.json": "592dc8e96779ce6c37b7cf5b2ee9e6a39cb36afe025734a84f0432a9e54eb11b",
+  "heatsink_h80.json": "3be363efad0fd4c55088acf4cdddb1bc542fa5310d2926dd816f657d7131b093",
+  "skin_depth_slab.json": "0e4ba5a22ea716a3c5222b460dcafc938eb7109f0c911d6b56991b9264915e95",
+  "slab_convection.json": "d593506b0f6e49e5a30a80221ddfdd19a94fcd243e4499ef3b99b12ce5e7e8ce",
+  "transformer.json": "bde58411fee8f80150c2ec7c6a4e96eb55814bab25f2f813fed850cd1538ec92",
+  "transformer_interleaved.json": "05ce6f59007caace72057f6ee441ecffdc82fd651fc743dd39e41c68b0a7dc0f"
+}
